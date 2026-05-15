@@ -1,5 +1,9 @@
 Welcome to the DiscoSdk wiki!
 
+## Gateway
+
+- [Gateway Intents](Gateway-Intents) — how to declare intents, which features need which intent, and where the SDK enforces them locally.
+
 ## Commands
 
 - [Slash Commands](Slash-Commands) — attribute-driven `/`-commands with auto-discovery, options, choices, autocomplete and localization.

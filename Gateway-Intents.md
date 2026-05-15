@@ -1,0 +1,241 @@
+# Gateway Intents
+
+> Gateway intents are the subscription bitmask that tells Discord which event categories your bot wants to receive. DiscoSdk validates them locally before sending requests so you get a clear `MissingIntentException` instead of an opaque Discord rejection (or worse: silent empty data).
+
+## Table of contents
+
+- [1. When to use](#1-when-to-use)
+- [2. Prerequisites](#2-prerequisites)
+- [3. Quick start](#3-quick-start)
+- [4. Core concepts](#4-core-concepts)
+- [5. How-to recipes](#5-how-to-recipes)
+  - [5.1 Pick the minimum intents your bot needs](#51-pick-the-minimum-intents-your-bot-needs)
+  - [5.2 Enable a privileged intent in the developer portal](#52-enable-a-privileged-intent-in-the-developer-portal)
+  - [5.3 Read intents inside your own code](#53-read-intents-inside-your-own-code)
+  - [5.4 Guard a custom operation with `IntentGuard`](#54-guard-a-custom-operation-with-intentguard)
+- [6. Intent reference](#6-intent-reference)
+- [7. Where the SDK enforces intents](#7-where-the-sdk-enforces-intents)
+- [8. Troubleshooting / FAQ](#8-troubleshooting--faq)
+- [9. How it works behind the scenes](#9-how-it-works-behind-the-scenes)
+- [10. See also](#10-see-also)
+
+---
+
+## 1. When to use
+
+Every bot **must** declare its intents — there's no way to start a gateway session without one. The set you pick controls which events Discord pushes to you and, for privileged intents, what data you see on objects you already receive.
+
+Use the smallest set that covers your features. Subscribing to events you don't act on wastes bandwidth, makes shard scaling harder, and may force Discord whitelisting (privileged intents) above 100 servers.
+
+---
+
+## 2. Prerequisites
+
+- A bot token created in the [Discord Developer Portal](https://discord.com/developers/applications).
+- For **privileged intents** (`GuildMembers`, `GuildPresences`, `MessageContent`): the matching toggle enabled on the *Bot* page of your application. Above 100 guilds you also need Discord's verification + whitelist approval.
+- DiscoSdk wired up via `DiscordClientBuilder` — see [Home](Home).
+
+---
+
+## 3. Quick start
+
+Declare intents on the builder:
+
+```csharp
+using DiscoSdk;
+using DiscoSdk.Hosting.Builders;
+using DiscoSdk.Models.Enums;
+
+var client = DiscordClientBuilder.Create(token)
+    .WithIntents(
+        DiscordIntent.Guilds |
+        DiscordIntent.GuildMessages |
+        DiscordIntent.MessageContent)
+    .Build();
+```
+
+If your code later tries to access something that requires an intent you didn't declare, the SDK throws `MissingIntentException` *before* sending the request to Discord:
+
+```csharp
+// Without DiscordIntent.MessageContent:
+var content = message.Content;
+// MissingIntentException: Cannot access message content.
+// The MessageContent intent is required but not enabled in the bot's configuration.
+```
+
+---
+
+## 4. Core concepts
+
+- **`DiscordIntent`** — `[Flags]` enum mapping 1:1 to Discord's gateway intent bits. Combine with `|`.
+- **`WithIntents(DiscordIntent)`** — builder method that records the configured set on the client. Pass `DiscordIntent.AllUnprivileged` for everything except the three privileged intents, or `DiscordIntent.All` for the full set (privileged toggles must be enabled in the portal first).
+- **Privileged intent** — `GuildMembers`, `GuildPresences`, `MessageContent`. Must be enabled in the Discord developer portal *and* whitelisted by Discord above 100 guilds.
+- **`MissingIntentException`** — thrown by the SDK when an operation needs an intent you didn't enable. Carries `RequiredIntent` so callers can inspect.
+- **`IntentGuard`** — static helper that does the actual check. Used internally; also exposed for your own intent-gated code.
+
+---
+
+## 5. How-to recipes
+
+### 5.1 Pick the minimum intents your bot needs
+
+Start from zero and add only what you need:
+
+| Feature | Minimum intent |
+|---|---|
+| Listen to messages in guilds | `GuildMessages` |
+| Read the actual text of those messages | `+ MessageContent` (privileged) |
+| Listen to DMs | `DirectMessages` (+ `MessageContent` to read text) |
+| React to reactions in guilds | `GuildMessageReactions` |
+| Track member joins / leaves | `GuildMembers` (privileged) |
+| List/search guild members via REST or op-8 (full list) | `GuildMembers` |
+| Track presence (online/offline/activity) | `GuildPresences` (privileged) |
+| Auto-moderation rule / action events | `AutoModerationConfiguration`, `AutoModerationExecution` |
+| Poll vote events | `GuildMessagePolls` / `DirectMessagePolls` |
+
+For a slash-command-only bot, **`DiscordIntent.Guilds` is enough** — application command interactions are delivered regardless of intents. Add more only when you start listening to gateway events.
+
+### 5.2 Enable a privileged intent in the developer portal
+
+1. Go to https://discord.com/developers/applications → pick your app → **Bot**.
+2. Scroll to *Privileged Gateway Intents*.
+3. Toggle the intent you need (`Server Members Intent`, `Presence Intent`, `Message Content Intent`).
+4. **Above 100 guilds**: you must also submit your bot for Discord's whitelist review.
+
+Without the portal toggle, the gateway will close your connection with code `4014 (Disallowed intents)` the moment you try to identify with that bit set — see [§8 Troubleshooting](#8-troubleshooting--faq).
+
+### 5.3 Read intents inside your own code
+
+`IDiscordClient.Intents` exposes the configured set anywhere you have the client:
+
+```csharp
+public class MyService
+{
+    private readonly IDiscordClient _client;
+
+    public MyService(IDiscordClient client)
+    {
+        _client = client;
+    }
+
+    public bool CanReadMessageContent
+        => _client.Intents.HasFlag(DiscordIntent.MessageContent);
+}
+```
+
+### 5.4 Guard a custom operation with `IntentGuard`
+
+If you're adding a feature that depends on an intent-gated event, fail fast at the call site:
+
+```csharp
+using DiscoSdk.Exceptions;
+
+public async Task<int> CountOnlineMembersAsync(IDiscordClient client, IGuild guild)
+{
+    IntentGuard.Require(client, DiscordIntent.GuildPresences, "count online members");
+
+    // ... your logic that relies on presence data ...
+}
+```
+
+`IntentGuard.Require` throws `MissingIntentException` with the operation phrase you provide, so the user gets a message like `"Cannot count online members. The GuildPresences intent is required..."`.
+
+You can also pass the configured set directly when you already have it:
+
+```csharp
+IntentGuard.Require(client.Intents, DiscordIntent.GuildMembers, "fetch the full member list");
+```
+
+---
+
+## 6. Intent reference
+
+| Intent | Privileged | What it enables |
+|---|---|---|
+| `Guilds` | no | Guild lifecycle, channel, role, thread, stage instance, scheduled event sync. Almost every bot needs it. |
+| `GuildMembers` | **yes** | `GUILD_MEMBER_ADD/UPDATE/REMOVE`, member listings (REST + op-8), full member cache. |
+| `GuildModeration` | no | `GUILD_AUDIT_LOG_ENTRY_CREATE`, `GUILD_BAN_ADD/REMOVE`. |
+| `GuildExpressions` | no | `GUILD_EMOJIS_UPDATE`, `GUILD_STICKERS_UPDATE`. |
+| `GuildIntegrations` | no | `INTEGRATION_CREATE/UPDATE/DELETE`, `GUILD_INTEGRATIONS_UPDATE`. |
+| `GuildWebhooks` | no | `WEBHOOKS_UPDATE`. |
+| `GuildInvites` | no | `INVITE_CREATE/DELETE`. |
+| `GuildVoiceStates` | no | `VOICE_STATE_UPDATE` for other users (your own state is always delivered). |
+| `GuildPresences` | **yes** | `PRESENCE_UPDATE`, presence data on member objects, `RequestGuildMembers(presences: true)`. |
+| `GuildMessages` | no | `MESSAGE_CREATE/UPDATE/DELETE/DELETE_BULK` in guilds. |
+| `GuildMessageReactions` | no | `MESSAGE_REACTION_ADD/REMOVE/REMOVE_ALL/REMOVE_EMOJI` in guilds. |
+| `GuildMessageTyping` | no | `TYPING_START` in guilds. |
+| `DirectMessages` | no | Same as `GuildMessages` but in DMs. |
+| `DirectMessageReactions` | no | Same as `GuildMessageReactions` but in DMs. |
+| `DirectMessageTyping` | no | Same as `GuildMessageTyping` but in DMs. |
+| `MessageContent` | **yes** | The actual text of `content`, `embeds`, `attachments`, `components` on messages you didn't send and weren't @-mentioned in. |
+| `GuildScheduledEvents` | no | `GUILD_SCHEDULED_EVENT_*` events. |
+| `AutoModerationConfiguration` | no | `AUTO_MODERATION_RULE_CREATE/UPDATE/DELETE`. |
+| `AutoModerationExecution` | no | `AUTO_MODERATION_ACTION_EXECUTION`. |
+| `GuildMessagePolls` | no | `MESSAGE_POLL_VOTE_ADD/REMOVE` in guilds. |
+| `DirectMessagePolls` | no | Same as above but in DMs. |
+| `AllUnprivileged` | no | Aggregate of every non-privileged intent. |
+| `All` | mixed | `AllUnprivileged` + the three privileged intents — only works if the portal toggles are on. |
+
+Discord's authoritative list: https://discord.com/developers/docs/topics/gateway#gateway-intents.
+
+---
+
+## 7. Where the SDK enforces intents
+
+These are the spots in DiscoSdk that pre-validate intents and throw `MissingIntentException` before reaching Discord. Each is exercised by a test in `Tests/DiscoSdk*.Tests/`.
+
+| Operation | Required intent | Source |
+|---|---|---|
+| `IMessage.Content` (property read) | `MessageContent` | `MessageWrapper.Content` |
+| `IMessage.AddReaction / GetReactions / DeleteAllReactionsForEmoji / DeleteAllReactions` | `GuildMessageReactions` (guild msg) or `DirectMessageReactions` (DM msg) | `MessageWrapper.ValidateReactionIntent` |
+| `IReaction.Delete` | `GuildMessageReactions` (guild) or `DirectMessageReactions` (DM) | `ReactionWrapper.ValidateReactionIntent` |
+| `IGuild.GetMembers().ExecuteAsync()` (REST list members) | `GuildMembers` | `MemberPaginationAction.ExecuteAsync` |
+| `IGuild.RequestMembers().GetAsync()` with empty query (full member list over gateway) | `GuildMembers` | `RequestGuildMembersAction.SendRequestAsync` |
+| `IGuild.RequestMembers().SetPresences(true).GetAsync()` | `GuildPresences` | `RequestGuildMembersAction.SendRequestAsync` |
+
+The gateway connection itself also rejects an `IDENTIFY` payload whose intent bits include a privileged intent you haven't enabled in the portal — that's enforced by Discord (code `4014`), not by the SDK.
+
+> 💡 If you're adding a new code path that depends on an intent-gated event, call `IntentGuard.Require(client, DiscordIntent.X, "describe what")` at the entry point. See [§5.4](#54-guard-a-custom-operation-with-intentguard).
+
+---
+
+## 8. Troubleshooting / FAQ
+
+**My handler runs but `message.Content` is always empty.**
+You haven't declared `DiscordIntent.MessageContent`. Note that the SDK now throws `MissingIntentException` on access — the silent-empty failure is gone. Add the intent in code and enable the toggle in the portal.
+
+**`MissingIntentException: ... The GuildMembers intent is required ...` when I just want to fetch one member.**
+Fetching a *single* member by ID (`GuildClient.GetMemberAsync` / `IGuild.GetMember(id)`) does not require `GuildMembers`. The exception fires for the **list** operations (`GetMembers().ExecuteAsync()` and `RequestMembers().GetAsync()` with empty query). Either supply a query/user-ids filter or enable the intent.
+
+**The bot disconnects right after starting with code `4014`.**
+You declared a privileged intent in `WithIntents(...)` but didn't enable it in the developer portal. Toggle the corresponding switch on the *Bot* page of your application.
+
+**My bot is in 100+ servers and suddenly stopped receiving member events.**
+Above 100 guilds, privileged intents require Discord verification + whitelist approval. Submit your bot from the developer portal.
+
+**Why doesn't the SDK check intents on event-handler registration too?**
+Event-handler classes are loaded by your DI container; deciding whether to enforce at registration time would require a global table of "this handler implies this intent." Discord simply won't deliver the event, so the handler silently never runs — adding a startup-time check is on the roadmap.
+
+**Can I check intents at runtime to feature-flag code?**
+Yes — read `client.Intents` and `HasFlag` (see [§5.3](#53-read-intents-inside-your-own-code)).
+
+---
+
+## 9. How it works behind the scenes
+
+1. `DiscordClientBuilder.WithIntents(...)` stores the bitmask on the client's config.
+2. At connect time, the gateway shard sends the configured set inside the `IDENTIFY` op-2 payload. Discord uses it to filter the firehose of events it sends back.
+3. The SDK exposes the same bitmask via `IDiscordClient.Intents`.
+4. Code that needs intent-gated data calls `IntentGuard.Require(client, required, operation)`. If the bit isn't set, `MissingIntentException` is thrown with the operation phrase — the request never leaves the process.
+5. For privileged intents the gateway *also* validates against the portal toggle; if the toggle is off, it closes with code `4014` regardless of what the SDK pre-check returned.
+
+This double check is intentional: the SDK can only know what *you said* the bot would use; only Discord knows what the portal allows. The SDK's job is to make the developer-side mistake (`forgot to add the bit`) loud and immediate.
+
+---
+
+## 10. See also
+
+- Discord's official intent list and recommendations: https://discord.com/developers/docs/topics/gateway#gateway-intents
+- Discord's privileged-intent verification policy: https://support.discord.com/hc/en-us/articles/4410940809111
+- [Slash Commands](Slash-Commands) — most slash bots only need `DiscordIntent.Guilds`.
+- [Home](Home) — wiki index.
