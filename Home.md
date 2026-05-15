@@ -16,6 +16,10 @@ Welcome to the DiscoSdk wiki!
 
 - [Direct Messages](Direct-Messages) — open 1-to-1 DMs, create OAuth-backed group DMs, manage group-DM recipients.
 
+## Messages
+
+- [Forwarding Messages](Forwarding-Messages) — re-post a message to another channel as a frozen snapshot via `IMessage.ForwardTo(target)`.
+
 ## Embedded apps
 
 - [Activities](Activities) — launch the bot's embedded Discord Activity from an interaction (`LAUNCH_ACTIVITY` callback) and query running activity instances.
