@@ -1,25 +1,52 @@
 # Slash Commands
 
-End-to-end guide for defining, configuring and registering slash commands with DiscoSdk.
+> Define `/`-prefixed application commands, scan them at startup, and route every interaction Discord sends to a strongly-typed handler — with options, choices, autocomplete, localization, sub-commands and per-guild scoping.
+
+> 💡 **Two ways to define commands.** This page covers the **attribute path** (`[SlashCommand]` on a `SlashCommandHandler` class, auto-discovered at startup). If you want to build commands programmatically with `SlashCommandBuilder` and route their interactions through an `IApplicationCommandHandler` switch, see [Manual Command Handling](Manual-Command-Handling). Both paths can run side-by-side in the same app.
 
 ## Table of contents
 
-- [1. Quick start](#1-quick-start)
-- [2. Options](#2-options)
-- [3. Choices](#3-choices)
-- [4. Sub-commands and groups](#4-sub-commands-and-groups)
-- [5. Guild-scoping](#5-guild-scoping)
-- [6. Service injection](#6-service-injection)
-- [7. Autocomplete](#7-autocomplete)
-- [8. Localization](#8-localization)
-- [9. Registration](#9-registration)
-- [10. Installation and use contexts](#10-installation-and-use-contexts)
-- [11. On-demand commands](#11-on-demand-commands)
-- [12. How it works behind the scenes](#12-how-it-works-behind-the-scenes)
+- [1. When to use](#1-when-to-use)
+- [2. Prerequisites](#2-prerequisites)
+- [3. Quick start](#3-quick-start)
+- [4. Core concepts](#4-core-concepts)
+- [5. How-to recipes](#5-how-to-recipes)
+  - [5.1 Accept arguments from users](#51-accept-arguments-from-users)
+  - [5.2 Restrict input to a list of choices](#52-restrict-input-to-a-list-of-choices)
+  - [5.3 Group related commands](#53-group-related-commands)
+  - [5.4 Restrict a command to specific guilds](#54-restrict-a-command-to-specific-guilds)
+  - [5.5 Inject services into a handler](#55-inject-services-into-a-handler)
+  - [5.6 Suggest values as the user types](#56-suggest-values-as-the-user-types)
+  - [5.7 Translate names and descriptions](#57-translate-names-and-descriptions)
+  - [5.8 Register commands at startup](#58-register-commands-at-startup)
+  - [5.9 Control where the command is installed and used](#59-control-where-the-command-is-installed-and-used)
+  - [5.10 Keep a command out of the global auto-register](#510-keep-a-command-out-of-the-global-auto-register)
+- [6. Configuration reference](#6-configuration-reference)
+- [7. Extension points](#7-extension-points)
+- [8. Troubleshooting / FAQ](#8-troubleshooting--faq)
+- [9. How it works behind the scenes](#9-how-it-works-behind-the-scenes)
+- [10. See also](#10-see-also)
 
 ---
 
-## 1. Quick start
+## 1. When to use
+
+**Use slash commands when** you want users to invoke your bot from Discord's autocomplete UI with typed arguments — e.g. `/ban user:@x reason:spam`. Slash commands are surfaced by Discord (no chat parsing), validated client-side, and support autocomplete, localization, permission gating and per-guild scoping out of the box.
+
+**Don't use slash commands when** you need a context-menu action on a message or user — use [Context Menu Commands](Context-Menu-Commands). For free-form text triggers, listen to `MessageCreate` directly.
+
+---
+
+## 2. Prerequisites
+
+- DiscoSdk added to the project (the SDK targets .NET 8+).
+- A bot token with `applications.commands` scope on the OAuth invite URL.
+- For commands that need member/channel context: the matching gateway intents (`DiscordIntent.Guilds`, `DiscordIntent.GuildMessages`, etc.).
+- For per-guild service injection (`[FromServices]`): a registered DI container — the same `IServiceCollection` you pass to `DiscordClientBuilder`.
+
+---
+
+## 3. Quick start
 
 Minimum viable handler:
 
@@ -50,11 +77,23 @@ var client = DiscordClientBuilder.Create(token)
 
 ---
 
-## 2. Options
+## 4. Core concepts
+
+- **Handler class** — inherits `SlashCommandHandler`. One class can host multiple commands and their autocomplete methods.
+- **`[SlashCommand]`** — marks the method that runs when the command is invoked. The first string is the command name, the second is the description Discord shows.
+- **`[SlashOption]`** — declares a typed input shown in Discord's UI. Read at runtime via `context.GetOption<T>("name")`.
+- **`ICommandContext`** — the per-invocation context: who invoked it, where, with which options, plus the reply builder.
+- **Catalog vs. session** — the `CommandRegistry` is the static catalog built at startup. An `ICommandUpdateSession` is a runtime mutation scope (`OpenForGlobal` / `OpenForGuild`) used for manual registration.
+
+---
+
+## 5. How-to recipes
+
+### 5.1 Accept arguments from users
 
 Options are declared with `[SlashOption(type, name, description, required)]` on the handler method. The user value is read at runtime via `context.GetOption<T>("name")`.
 
-### String
+#### String
 
 ```csharp
 [SlashCommand("echo", "Echo a message.")]
@@ -67,7 +106,7 @@ protected Task OnExecuteAsync(ICommandContext context)
 }
 ```
 
-### Integer
+#### Integer
 
 ```csharp
 [SlashCommand("roll", "Roll a die.")]
@@ -80,7 +119,7 @@ protected Task OnExecuteAsync(ICommandContext context)
 }
 ```
 
-### Number (double)
+#### Number (double)
 
 ```csharp
 [SlashCommand("convert", "Convert kilograms to pounds.")]
@@ -93,7 +132,7 @@ protected Task OnExecuteAsync(ICommandContext context)
 }
 ```
 
-### Boolean
+#### Boolean
 
 ```csharp
 [SlashCommand("toggle", "Toggle a flag.")]
@@ -105,7 +144,7 @@ protected Task OnExecuteAsync(ICommandContext context)
 }
 ```
 
-### Channel
+#### Channel, Role, User, Mentionable, Attachment
 
 ```csharp
 [SlashCommand("here", "Show the picked channel.")]
@@ -117,61 +156,11 @@ protected Task OnExecuteAsync(ICommandContext context)
 }
 ```
 
-### Role
+Swap `SlashCommandOptionType.Channel` for `Role`, `User`, `Mentionable` or `Attachment` and read back with `IRole`, `IUser`, `IUser | IRole`, or `IAttachment`. For `Mentionable`, inspect the runtime type to know whether the user picked a role or a user.
 
-```csharp
-[SlashCommand("rolepick", "Show the picked role.")]
-[SlashOption(SlashCommandOptionType.Role, "role", "Pick a role.", required: true)]
-protected Task OnExecuteAsync(ICommandContext context)
-{
-    var role = context.GetOption<IRole>("role");
-    return context.Reply($"You picked **{role!.Name}**").ExecuteAsync();
-}
-```
+### 5.2 Restrict input to a list of choices
 
-### User
-
-```csharp
-[SlashCommand("whois", "Show info about a user.")]
-[SlashOption(SlashCommandOptionType.User, "target", "Pick a user.", required: true)]
-protected Task OnExecuteAsync(ICommandContext context)
-{
-    var user = context.GetOption<IUser>("target");
-    return context.Reply($"{user!.Username}").ExecuteAsync();
-}
-```
-
-### Mentionable (user or role)
-
-```csharp
-[SlashCommand("mention", "Mention something.")]
-[SlashOption(SlashCommandOptionType.Mentionable, "who", "User or role.", required: true)]
-protected Task OnExecuteAsync(ICommandContext context)
-{
-    // Returned object resolves to IUser or IRole at runtime — inspect as needed.
-    return context.Reply("mentioned").ExecuteAsync();
-}
-```
-
-### Attachment
-
-```csharp
-[SlashCommand("upload", "Receive a file.")]
-[SlashOption(SlashCommandOptionType.Attachment, "file", "Upload a file.", required: true)]
-protected Task OnExecuteAsync(ICommandContext context)
-{
-    var file = context.GetOption<IAttachment>("file");
-    return context.Reply($"Got `{file!.Filename}` ({file.Size} bytes)").ExecuteAsync();
-}
-```
-
-> Available properties on `[SlashOption]`: `Required`, `MinValue`, `MaxValue` (Integer / Number), `MinLength`, `MaxLength` (String), `ChannelTypes` (Channel), `AutocompleteType` (see [Autocomplete](#7-autocomplete)).
-
----
-
-## 3. Choices
-
-### Manual list with `[Choice]`
+#### Manual list with `[Choice]`
 
 ```csharp
 [SlashCommand("color", "Pick a color.")]
@@ -186,9 +175,7 @@ protected Task OnExecuteAsync(ICommandContext context)
 }
 ```
 
-### From enum with `[EnumChoices<T>]`
-
-Real example from TomoriBot:
+#### From an enum with `[EnumChoices<T>]`
 
 ```csharp
 [SlashCommand("status", "Update bot status.")]
@@ -201,11 +188,9 @@ protected async Task OnExecuteAsync(ICommandContext context)
 }
 ```
 
-`ExceptValues` skips the listed enum members. The choice value is the enum name as a string — read it back with `context.GetOption<TEnum>("status")` (the SDK parses it for you).
+`ExceptValues` skips listed enum members. The choice value is the enum name as a string — read back with `context.GetOption<TEnum>("status")` (the SDK parses it).
 
----
-
-## 4. Sub-commands and groups
+### 5.3 Group related commands
 
 Both methods belong to the **same `[SlashCommand]`** name. The scanner merges them into one parent command with two sub-commands.
 
@@ -224,7 +209,7 @@ public class NotifyCommandHandler : SlashCommandHandler
 }
 ```
 
-Add a `[SubCommandGroup]` between the command and the sub-command to nest further:
+Add `[SubCommandGroup]` between the command and the sub-command to nest one level deeper:
 
 ```csharp
 public class MusicCommandHandler : SlashCommandHandler
@@ -246,9 +231,7 @@ public class MusicCommandHandler : SlashCommandHandler
 
 Invoked as `/music queue add song:...` and `/music queue clear`.
 
----
-
-## 5. Guild-scoping
+### 5.4 Restrict a command to specific guilds
 
 ```csharp
 [SlashCommand("admin", "Admin tools.", GuildIds = ["773618860875579422"])]
@@ -258,9 +241,7 @@ protected Task OnExecuteAsync(ICommandContext context)
 
 The command is registered only in the listed guilds and appears nowhere else.
 
----
-
-## 6. Service injection
+### 5.5 Inject services into a handler
 
 Use `[FromServices]` on an extra method parameter — the SDK resolves it from the DI container per invocation:
 
@@ -282,11 +263,9 @@ public class WeatherCommandHandler : SlashCommandHandler
 
 The handler class itself is constructor-injectable too — register your services in the same `IServiceCollection` you pass into the builder.
 
----
+### 5.6 Suggest values as the user types
 
-## 7. Autocomplete
-
-### 7a. Inline autocomplete on the same class
+#### Inline autocomplete on the same class
 
 A second method on the handler, decorated with `[AutocompleteHandler(commandName, optionName)]`:
 
@@ -317,7 +296,7 @@ public class SearchCommandHandler : SlashCommandHandler
 }
 ```
 
-`[AutocompleteHandler]` also exposes `Subcommand` and `SubcommandGroup` properties for grouped commands:
+For grouped commands, supply `SubcommandGroup` and `Subcommand`:
 
 ```csharp
 [AutocompleteHandler("music", "song", SubcommandGroup = "queue", Subcommand = "add")]
@@ -329,7 +308,7 @@ protected Task SongAutocompleteAsync(IAutocompleteContext context)
 }
 ```
 
-### 7b. Dedicated, reusable autocomplete class
+#### Dedicated, reusable autocomplete class
 
 Inherit `SlashCommandHandler` **and** implement `IAutocomplete`, then point one or more `[SlashOption]` declarations at it via `AutocompleteType`. Both are required: `SlashCommandHandler` wires DI/context, `IAutocomplete` carries the suggestion method.
 
@@ -364,26 +343,11 @@ Reuse it across any number of options:
 protected Task OnExecuteAsync(ICommandContext context) => Task.CompletedTask;
 ```
 
-Same class, two options — point a second (or third, fourth) `AutocompleteType` at it whenever the suggestion logic is identical.
+### 5.7 Translate names and descriptions
 
----
+Register an `InMemoryCommandLocalizationProvider` once in `Program.cs`. The SDK calls it during the startup window and stitches the translations into the payload Discord receives.
 
-## 8. Localization
-
-Slash commands have **two registration paths** in DiscoSdk, and each has its own localization style:
-
-| If you defined the command with… | …localize it via |
-|---|---|
-| `[SlashCommand]` attribute (auto-discovered) | A **localization provider** registered once in your `Program.cs`. |
-| `SlashCommandBuilder` (declarative, inside `CommandsUpdateWindowOpened` or `IGuildCommandUpdateFactory`) | Builder methods like `WithNameLocalizations(...)` right where you build the command. |
-
-Manual builder localizations always win over the provider when both target the same field.
-
-### 8a. Attribute-discovered commands → use the provider
-
-If your command comes from `[SlashCommand]`, the only way to translate it is through an `ICommandLocalizationProvider`. The SDK calls the provider once per command at registration time and stitches the translations into the payload Discord receives.
-
-Build the provider, hand it to `DiscordClientBuilder.WithCommandLocalization(...)`, and you're done — every auto-discovered command flows through it:
+> 💡 If you build commands with `SlashCommandBuilder` instead of `[SlashCommand]`, you localize them inline on the builder — see [Manual Command Handling → Localize commands](Manual-Command-Handling#localize-commands). The provider only sees attribute-discovered commands.
 
 ```csharp
 // Program.cs
@@ -407,24 +371,23 @@ provider.DefineCommand("ban", b => b
 
 var client = DiscordClientBuilder.Create(token)
     .WithIntents(DiscordIntent.All)
-    .WithSlashCommands(typeof(Program).Assembly)   // scans [SlashCommand] handlers
-    .WithCommandLocalization(provider)              // plugs the provider into the pipeline
+    .WithSlashCommands(typeof(Program).Assembly)
+    .WithCommandLocalization(provider)
     .Build();
 ```
 
 Inside `ForLocale`, the fluent tree is **EF-style**:
 
-- `.Option(name)` adds a top-level sibling at the command root.
-- `.ThenOption(name)` descends into a child option (use inside sub-commands or groups).
-- `.ThenChoice(name, localizedName)` adds a choice to the focused option; chain another `.ThenChoice(...)` to add a sibling.
-- `.ThenEnumChoice<TEnum>(x => x.For(value, "..."))` translates the choices generated by `[EnumChoices<TEnum>]` in one block.
+- `.Option(name)` — top-level sibling at the command root.
+- `.ThenOption(name)` — descends into a child option (use inside sub-commands or groups).
+- `.ThenChoice(name, localizedName)` — adds a choice; chain another `.ThenChoice(...)` for siblings.
+- `.ThenEnumChoice<TEnum>(x => x.For(value, "..."))` — translates choices generated by `[EnumChoices<TEnum>]` in one block.
 
-#### Translating `[EnumChoices<T>]` choices
+##### Translating `[EnumChoices<T>]` choices
 
-When the option uses `[EnumChoices<OnlineStatus>]`, the generated choice keys are the enum member names (`Online`, `Idle`, `DoNotDisturb`). `ThenEnumChoice<TEnum>` is sugar that produces one entry per value with the correct key:
+When the option uses `[EnumChoices<OnlineStatus>]`, the generated choice keys are the enum member names. `ThenEnumChoice<TEnum>` produces one entry per value with the correct key:
 
 ```csharp
-// Program.cs — same provider instance, before Build()
 provider.DefineCommand("presence", b => b
     .ForLocale("pt-BR", t => t
         .Option("status")
@@ -434,14 +397,9 @@ provider.DefineCommand("presence", b => b
                 .For(OnlineStatus.DoNotDisturb, "Não perturbe"))));
 ```
 
-Equivalent to writing three `.ThenChoice("Online", "Online")` / `.ThenChoice("Idle", "Ausente")` / `.ThenChoice("DoNotDisturb", "Não perturbe")` calls manually, but the compiler enforces that you only pass valid enum values.
-
-#### Sub-commands and groups
-
-`SubCommandGroup` and `ThenSubCommand` are aliases that read naturally for nested trees:
+##### Sub-commands and groups
 
 ```csharp
-// Program.cs — same provider instance, before Build()
 provider.DefineCommand("music", b => b
     .ForLocale("pt-BR", t => t
         .SubCommandGroup("queue", g => g
@@ -450,82 +408,24 @@ provider.DefineCommand("music", b => b
             .ThenSubCommand("clear").WithName("limpar"))));
 ```
 
-#### Per-guild overrides
+##### Per-guild overrides
 
-`DefineCommandForGuild` registers a translation tree scoped to one guild — it takes precedence over the global tree for that guild only. Call it on the same provider instance, in the same `Program.cs`:
+`DefineCommandForGuild` registers a translation tree scoped to one guild — it takes precedence over the global tree for that guild only:
 
 ```csharp
-// Program.cs — same provider instance, before Build()
 provider.DefineCommandForGuild(Snowflake.Parse("773618860875579422"), "ban", b => b
     .ForLocale("pt-BR", t => t
         .WithName("banimento")
         .WithDescription("Aplica um banimento.")));
 ```
 
-By default the provider falls back to the global table for guilds without a specific entry. Pass `strict: true` to the constructor to disable fallback:
+By default, the provider falls back to the global table for guilds without a specific entry. Pass `strict: true` to disable fallback:
 
 ```csharp
-// Program.cs
 var provider = new InMemoryCommandLocalizationProvider(strict: true);
-// guild lookups with no per-guild entry now return null instead of falling back
 ```
 
-> ⚠️ **Note:** `WithCommandLocalization` only feeds the slash pipeline. For context menu commands, see [Context-Menu-Commands](Context-Menu-Commands).
-
-### 8b. Builder-built commands → localize on the builder
-
-This path only applies if you're constructing commands with `SlashCommandBuilder` — typically inside a `CommandsUpdateWindowOpened` handler at startup, or via `IGuildCommandUpdateFactory` at runtime. The provider does **not** see these commands; you set the translations directly on the builder where the command is defined.
-
-The event signature is `Func<IDiscordClient, ICommandUpdateSession, Task>`, so the lambda receives the session you open scopes on:
-
-```csharp
-// Program.cs — after Build(), inside a CommandsUpdateWindowOpened handler
-client.CommandsUpdateWindowOpened += (sender, session) =>
-{
-    session.OpenForGlobal(overwrite: true)
-        .AddSlash(b => b
-            .WithName("ban")
-            .WithDescription("Ban a user.")
-            .WithNameLocalizations(new() { ["pt-BR"] = "banir", ["es-ES"] = "banear" })
-            .WithDescriptionLocalizations(new()
-            {
-                ["pt-BR"] = "Bane um usuário.",
-                ["es-ES"] = "Banea a un usuario.",
-            }));
-
-    return Task.CompletedTask;
-};
-```
-
-`WithNameLocalizations` / `WithDescriptionLocalizations` are also available on every option builder and choice builder, so you can localize at any depth. Use the EF-style `StringOption(name, description, configure)` / `ThenChoice(name, value, configure)` overloads:
-
-```csharp
-// Program.cs — inside the same handler
-client.CommandsUpdateWindowOpened += (sender, session) =>
-{
-    session.OpenForGlobal(overwrite: true)
-        .AddSlash(b => b
-            .WithName("color")
-            .WithDescription("Pick a color.")
-            .StringOption("value", "The color.", o => o
-                .WithRequired()
-                .WithNameLocalizations(new() { ["pt-BR"] = "cor" })
-                .ThenChoice("Red", "red", c => c
-                    .WithNameLocalizations(new() { ["pt-BR"] = "Vermelho" }))
-                .ThenChoice("Blue", "blue", c => c
-                    .WithNameLocalizations(new() { ["pt-BR"] = "Azul" }))));
-
-    return Task.CompletedTask;
-};
-```
-
-> 💡 **Dica:** if you mix both paths — a provider for the `[SlashCommand]` catalog and explicit `WithNameLocalizations` on a builder-built command — the manual builder values always win over anything the provider supplies for the same field.
-
----
-
-## 9. Registration
-
-### 9a. Automatic (recommended)
+### 5.8 Register commands at startup
 
 One line on the builder scans the assembly and auto-registers everything decorated with `[SlashCommand]`:
 
@@ -538,95 +438,43 @@ var client = DiscordClientBuilder.Create(token)
 
 Commands without `GuildIds` register globally. Commands with `GuildIds` register only in those guilds.
 
-### 9b. Manual / declarative
+That's all the attribute path needs — every `[SlashCommand]`-decorated method is discovered, registered with Discord, and dispatched to automatically.
 
-Subscribe to `CommandsUpdateWindowOpened` to add commands at startup — the SDK gives you a shared `ICommandUpdateSession` you can open scopes on:
+> 💡 To add commands programmatically at startup or at runtime (e.g. after a payment unlock), see [Manual Command Handling → Register commands at runtime](Manual-Command-Handling#register-commands-at-runtime).
 
-```csharp
-client.CommandsUpdateWindowOpened += (_, session) =>
-{
-    session.OpenForGlobal(overwrite: true)
-        .AddSlash(b => b
-            .WithName("feedback")
-            .WithDescription("Open feedback modal."));
+### 5.9 Control where the command is installed and used
 
-    var betaGuild = Snowflake.Parse("773618860875579422");
-    session.OpenForGuild(betaGuild, overwrite: true)
-        .AddSlash(b => b
-            .WithName("sdk-test-button")
-            .WithDescription("Test button send and receive in message."));
-
-    return Task.CompletedTask;
-};
-```
-
-> `overwrite: true` does a bulk PUT — Discord replaces every command in the scope.
-> `overwrite: false` does an upsert (POST new, PATCH changed, no-op equal), never deletes.
-
-At runtime — for example inside an event handler after a payment completes — inject `IGuildCommandUpdateFactory`:
+`IntegrationTypes` controls where the command can be **installed** (guild bot, user install, or both):
 
 ```csharp
-public class PremiumUnlocker
-{
-    private readonly IGuildCommandUpdateFactory _factory;
-
-    public PremiumUnlocker(IGuildCommandUpdateFactory factory)
-    {
-        _factory = factory;
-    }
-
-    public Task UnlockAsync(Snowflake guildId)
-    {
-        return _factory.OpenForGuild(guildId, overwrite: false)
-            .AddSlash(b => b
-                .WithName("premium-stats")
-                .WithDescription("Premium analytics."))
-            .ApplyAsync();
-    }
-}
+[SlashCommand("ping", "Ping anywhere.",
+    IntegrationTypes =
+    [
+        ApplicationIntegrationType.GuildInstall,
+        ApplicationIntegrationType.UserInstall,
+    ])]
+protected Task OnExecuteAsync(ICommandContext context)
+    => context.Reply("pong").ExecuteAsync();
 ```
 
-You can also queue a pre-built `ApplicationCommand`:
+`Contexts` controls where the command can be **used** (guild channel, the bot's DM, or arbitrary private channels / group DMs):
 
 ```csharp
-session.OpenForGlobal(overwrite: true)
-    .Add(prebuiltApplicationCommand);
+[SlashCommand("dm-only", "Usable in DMs only.",
+    Contexts =
+    [
+        InteractionContextType.BotDm,
+        InteractionContextType.PrivateChannel,
+    ])]
+protected Task OnExecuteAsync(ICommandContext context)
+    => context.Reply("hi from DM").ExecuteAsync();
 ```
 
----
+Both default to Discord's defaults when omitted. For a grouped command (sub-commands), set these on the parent `[SlashCommand]` — sub-command declarations of the same name inherit them.
 
-## 10. Installation and use contexts
+### 5.10 Keep a command out of the global auto-register
 
-`WithIntegrationTypes` controls where the command can be **installed** (guild bot, user install, or both):
-
-```csharp
-session.OpenForGlobal(overwrite: true)
-    .AddSlash(b => b
-        .WithName("ping")
-        .WithDescription("Ping anywhere.")
-        .WithIntegrationTypes(
-            ApplicationIntegrationType.GuildInstall,
-            ApplicationIntegrationType.UserInstall));
-```
-
-`WithContexts` controls where the command can be **used** (guild channel, the bot's DM, or arbitrary private channels / group DMs):
-
-```csharp
-session.OpenForGlobal(overwrite: true)
-    .AddSlash(b => b
-        .WithName("dm-only")
-        .WithDescription("Usable in DMs only.")
-        .WithContexts(InteractionContextType.BotDm, InteractionContextType.PrivateChannel));
-```
-
-`InteractionContextType` values: `Guild`, `BotDm`, `PrivateChannel`.
-`ApplicationIntegrationType` values: `GuildInstall`, `UserInstall`.
-
----
-
-## 11. On-demand commands
-
-`[OnDemand]` keeps a slash command in the catalog but **skips the global auto-register**. You activate it per-guild at runtime:
+`[OnDemand]` keeps a slash command in the catalog but **skips the global auto-register**. The handler stays bound; the command simply isn't pushed to Discord at startup.
 
 ```csharp
 public class PremiumStatsHandler : SlashCommandHandler
@@ -638,39 +486,96 @@ public class PremiumStatsHandler : SlashCommandHandler
 }
 ```
 
-Activate it from anywhere with DI:
+Combined with `GuildIds`, the command still auto-registers in the listed guilds and stays catalog-available for any other guild. What `[OnDemand]` always blocks is the **global** auto-register.
 
-```csharp
-public class PremiumActivator
-{
-    private readonly IGuildCommandUpdateFactory _factory;
-
-    public PremiumActivator(IGuildCommandUpdateFactory factory)
-    {
-        _factory = factory;
-    }
-
-    public Task ActivateAsync(Snowflake guildId)
-    {
-        return _factory.OpenForGuild(guildId, overwrite: false)
-            .AddFromCatalog("premium-stats", ApplicationCommandType.ChatInput)
-            .ApplyAsync();
-    }
-}
-```
-
-Combined with `GuildIds`, the command still auto-registers in the listed guilds and stays catalog-available for any other guild:
-
-```csharp
-[SlashCommand("beta", "Beta tools.", GuildIds = ["773618860875579422"])]
-[OnDemand]
-protected Task OnExecuteAsync(ICommandContext context) => Task.CompletedTask;
-```
-
-What `[OnDemand]` always blocks is the **global** auto-register.
+To activate an `[OnDemand]` command in a guild at runtime (e.g. after a payment), pull it from the catalog via the manual path — see [Manual Command Handling → Activate an OnDemand command](Manual-Command-Handling#activate-an-ondemand-command-in-a-guild).
 
 ---
 
-## 12. How it works behind the scenes
+## 6. Configuration reference
 
-`WithSlashCommands` runs an assembly scan that builds a frozen `CommandRegistry`. At runtime the slash dispatcher routes each interaction to the matching `[SlashCommand]` method (or `[SubCommand]` / `[SubCommandGroup]` leaf) by name lookup, then resolves arguments, services and contexts before invoking your handler.
+### `[SlashOption]` attribute properties
+
+| Property | Type | Applies to | Default | Description |
+|---|---|---|---|---|
+| `Required` | `bool` | All | `false` | Whether the option must be provided. |
+| `MinValue` | `double` | Integer, Number | — | Minimum accepted numeric value. |
+| `MaxValue` | `double` | Integer, Number | — | Maximum accepted numeric value. |
+| `MinLength` | `int` | String | — | Minimum length (1–6000). |
+| `MaxLength` | `int` | String | — | Maximum length (1–6000). |
+| `ChannelTypes` | `ChannelType[]` | Channel | all | Restricts the channel picker to specific types. |
+| `AutocompleteType` | `Type` | All | — | Points to a class implementing `IAutocomplete`. |
+
+### `[SlashCommand]` attribute properties
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `GuildIds` | `string[]` | `[]` (global) | Guilds where this command is registered. |
+| `IntegrationTypes` | `ApplicationIntegrationType[]` | `[]` (Discord default) | Where the command can be installed (`GuildInstall`, `UserInstall`). |
+| `Contexts` | `InteractionContextType[]` | `[]` (Discord default) | Where the command can be used (`Guild`, `BotDm`, `PrivateChannel`). |
+
+### Enum values reference
+
+| Enum | Values |
+|---|---|
+| `InteractionContextType` | `Guild`, `BotDm`, `PrivateChannel` |
+| `ApplicationIntegrationType` | `GuildInstall`, `UserInstall` |
+| `ApplicationCommandType` | `ChatInput`, `User`, `Message` |
+| `SlashCommandOptionType` | `SubCommand`, `SubCommandGroup`, `String`, `Integer`, `Boolean`, `User`, `Channel`, `Role`, `Mentionable`, `Number`, `Attachment` |
+
+---
+
+## 7. Extension points
+
+| Member | Where defined | When invoked |
+|---|---|---|
+| `ICommandLocalizationProvider` | Passed to `WithCommandLocalization(...)` | Once per command at registration time, for every `[SlashCommand]`-discovered command. |
+| `IAutocomplete` | Class you implement | Every keystroke in an option whose `AutocompleteType` points to it. |
+
+> 💡 For runtime command mutations (`CommandsUpdateWindowOpened`, `IGuildCommandUpdateFactory`), see [Manual Command Handling → Extension points](Manual-Command-Handling#extension-points).
+
+---
+
+## 8. Troubleshooting / FAQ
+
+**The command shows up in Discord but my handler is never called.**
+Check that the bot was invited with the `applications.commands` scope. Without it, Discord registers the command but the gateway never delivers the interaction.
+
+**My slash command isn't appearing in the slash menu.**
+Global commands can take up to 1 hour to propagate. Use `GuildIds` during development for instant updates. If the command is decorated with `[OnDemand]`, it's intentionally skipped from global auto-register — see [Manual Command Handling → Activate an OnDemand command](Manual-Command-Handling#activate-an-ondemand-command-in-a-guild).
+
+**Localization shows the original name in some clients.**
+Discord only displays a localization when the user's client locale matches a key you provided. The original `[SlashCommand]` name is the fallback. If you're testing, make sure your Discord client is set to the locale you provided.
+
+**`[FromServices]` parameter resolves to null.**
+The service must be registered in the same `IServiceCollection` you passed to `DiscordClientBuilder`. If you have multiple containers, only the one wired into the builder is consulted.
+
+**Autocomplete suggestions don't appear.**
+Discord requires the response within 3 seconds. If your autocomplete method awaits a slow upstream call, return cached or partial matches first. Also: the focused option must declare `AutocompleteType` *or* a matching `[AutocompleteHandler]` must exist — both can't coexist for the same option.
+
+**Sub-command and group names collide between handlers.**
+The scanner merges by the `[SlashCommand]` name. If two handler classes declare the same `[SlashCommand("foo", ...)]` with different descriptions, the last one scanned wins. Keep the parent declaration consistent across all sub-commands of the same command.
+
+---
+
+## 9. How it works behind the scenes
+
+`WithSlashCommands` runs an assembly scan that builds a frozen `CommandRegistry` — the catalog of every `[SlashCommand]`, `[SubCommand]`, `[SubCommandGroup]`, `[Choice]`, `[EnumChoices<T>]`, `[OnDemand]` and `[AutocompleteHandler]` encountered. The registry is immutable after build, so dispatch is allocation-free.
+
+At startup, the SDK opens a `CommandsUpdateWindow` once the gateway is ready and:
+
+1. Bulk-PUTs the global catalog to Discord (commands without `GuildIds` and not `[OnDemand]`).
+2. Per-guild PUTs for each guild that has scoped commands.
+3. If a localization provider is registered, every command is run through it before the payload is sent.
+
+At runtime, the internal `SlashCommandDispatcher` (an `IApplicationCommandHandler` itself) receives every command interaction, looks the name up in the registry, resolves options into the right CLR types, resolves `[FromServices]` parameters from the DI container, builds the `ICommandContext`, then invokes your handler method. If the dispatcher doesn't find the name in the registry, it returns silently — leaving the door open for a user-registered `IApplicationCommandHandler` (the manual path) to pick up commands that were defined programmatically.
+
+Autocomplete follows the same path but lands on the `[AutocompleteHandler]` method or `IAutocomplete.ExecuteAsync` implementation.
+
+---
+
+## 10. See also
+
+- [Manual Command Handling](Manual-Command-Handling) — define commands with `SlashCommandBuilder` and route them via an `IApplicationCommandHandler`.
+- [Context Menu Commands](Context-Menu-Commands) — `@user` and `message` action commands.
+- [Home](Home) — wiki index.
