@@ -17,6 +17,7 @@
 - [7. Mapping reference](#7-mapping-reference)
 - [8. Troubleshooting / FAQ](#8-troubleshooting--faq)
 - [9. How it works behind the scenes](#9-how-it-works-behind-the-scenes)
+  - [9.1 Interaction acknowledgement and code 40060](#91-interaction-acknowledgement-and-code-40060)
 - [10. See also](#10-see-also)
 
 ---
@@ -207,7 +208,7 @@ Inspect `ex.ValidationErrors` — Discord's per-field structured errors will nam
 Yes — operations against that guild will return 404 + `10004 Unknown Guild`. Catch the exception and prune the guild from your local state.
 
 **I want a typed exception for "Interaction has already been acknowledged" (code 40060).**
-Not currently mapped. The dispatcher's `InteractionHandle.Responded` flag already prevents the most common cause (double-respond from the same dispatch). A typed `InteractionAlreadyAcknowledgedException` is on the roadmap if the flag isn't enough for programmatic use of the client outside the dispatcher.
+Not currently mapped to a typed exception — but the SDK does treat code 40060 specially when it surfaces from an interaction callback: see [§9.1 Interaction acknowledgement and code 40060](#91-interaction-acknowledgement-and-code-40060). A typed `InteractionAlreadyAcknowledgedException` is on the roadmap if the special-case handling isn't enough for programmatic use.
 
 ---
 
@@ -230,6 +231,37 @@ Two design rules:
 2. **Subclasses must be `catch (DiscordApiException)`-able.** This is enforced by the type hierarchy. Tests in `DiscordRestClientExceptionMappingTests` assert this contract for every typed subclass.
 
 Because `BuildException` is the single funnel for the entire REST surface, new endpoints added later inherit the typed-exception behavior automatically — no per-endpoint plumbing.
+
+### 9.1 Interaction acknowledgement and code 40060
+
+Discord JSON error code **40060 — "Interaction has already been acknowledged"** has special semantics inside the SDK's interaction call sites. When a callback request (`Reply`, `LaunchActivity`, `RespondWithAutocomplete`) ends with this code, the interaction is finished on Discord's side: no further callback against the same `interaction_id` will succeed.
+
+To prevent subsequent code in the same dispatch from hammering the API with the same error, the SDK marks the underlying `InteractionHandle.Responded` flag as `true` even though the call raised a `DiscordApiException`. Every other failure (transport, 4xx validation, 403 permission, 5xx) leaves `Responded` `false` so the caller can fall back to a different callback type or retry.
+
+| Outcome of an interaction callback | `Responded` after the call | Exception propagated to caller |
+|---|---|---|
+| **2xx success** | `true` | none |
+| **`DiscordApiException` with `DiscordCode == 40060`** | `true` | yes — the original exception |
+| **Any other `DiscordApiException`** (`50013`, `10003`, `50035`, …) | `false` (unchanged) | yes — the original exception (possibly a typed subclass) |
+| **Transport / cancellation / generic exception** | `false` (unchanged) | yes — the original exception |
+
+The constant lives at `InteractionClient.AlreadyAcknowledgedCode` (internal) and is referenced by every interaction-response call site that decides whether to flip `Responded` — currently `InteractionClient.RespondWithAutocompleteAsync`, `LaunchActivityRestAction.ExecuteAsync`, and `SendMessageRestAction.ExecuteAsync`.
+
+#### Why this matters for fallback code
+
+```csharp
+try
+{
+    await context.LaunchActivity().ExecuteAsync();
+}
+catch (DiscordApiException ex) when (ex.DiscordCode != InteractionClient.AlreadyAcknowledgedCode)
+{
+    // The interaction is still pending — fall back to a regular reply.
+    await context.Reply("Activity couldn't launch; here's the info instead.").ExecuteAsync();
+}
+```
+
+Before this rule was enforced, the `LaunchActivity` failure would have set `Responded=true` regardless, and the fallback `Reply()` would throw `"This interaction has already been responded to."` — masking the real failure with a misleading message.
 
 ---
 
