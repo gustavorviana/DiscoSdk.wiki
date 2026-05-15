@@ -10,9 +10,10 @@
 - [4. Core concepts](#4-core-concepts)
 - [5. How-to recipes](#5-how-to-recipes)
   - [5.1 Open a 1-to-1 DM](#51-open-a-1-to-1-dm)
-  - [5.2 Create a new group DM](#52-create-a-new-group-dm)
-  - [5.3 Add a recipient with a nickname](#53-add-a-recipient-with-a-nickname)
-  - [5.4 Manage recipients of an existing group DM](#54-manage-recipients-of-an-existing-group-dm)
+  - [5.2 List every DM opened during this session](#52-list-every-dm-opened-during-this-session)
+  - [5.3 Create a new group DM](#53-create-a-new-group-dm)
+  - [5.4 Add a recipient with a nickname](#54-add-a-recipient-with-a-nickname)
+  - [5.5 Manage recipients of an existing group DM](#55-manage-recipients-of-an-existing-group-dm)
 - [6. Reference](#6-reference)
 - [7. Troubleshooting / FAQ](#7-troubleshooting--faq)
 - [8. How it works behind the scenes](#8-how-it-works-behind-the-scenes)
@@ -74,9 +75,22 @@ var dm = await client.OpenDm(userId).ExecuteAsync();
 await dm.Reply("Welcome to the server!").ExecuteAsync();
 ```
 
-`OpenDm` is memoized per user-id for the lifetime of the client, so calling it twice with the same id reuses the same `IDmChannel` instance.
+`OpenDm` is memoized per user-id for the lifetime of the client, so calling it twice with the same id reuses the same `IDmChannel` instance — only the first call hits the network.
 
-### 5.2 Create a new group DM
+### 5.2 List every DM opened during this session
+
+`client.OpenedDms` is a synchronous read of the in-memory cache the SDK builds as you call `OpenDm`. Useful for fan-out scenarios (broadcast a message to every user you've already DM'd), bookkeeping, or surfacing the current state in a dashboard. No API call — every read returns a fresh snapshot so iteration is safe against concurrent `OpenDm` calls.
+
+```csharp
+foreach (var dm in client.OpenedDms)
+    await dm.Reply("Daily reminder: stand up and stretch.").ExecuteAsync();
+
+Console.WriteLine($"Currently caching {client.OpenedDms.Count} 1-to-1 DMs.");
+```
+
+> 💡 Group DMs aren't included. Cache scope is intentionally narrow — only 1-to-1 channels opened via `OpenDm`. If you need to track group DMs you created, hold the `IGroupDmChannel` returned by `CreateGroupDm()` yourself.
+
+### 5.3 Create a new group DM
 
 ```csharp
 var groupDm = await client
@@ -91,7 +105,7 @@ await groupDm.Reply("Welcome to the group!").ExecuteAsync();
 
 The returned `IGroupDmChannel` includes the bot plus every user identified by a token. Discord enforces a hard cap of **10 recipients** per group DM — the SDK throws `InvalidOperationException` if `AddRecipient` is called past that limit. A minimum of 2 recipients is also required; `ExecuteAsync` throws otherwise.
 
-### 5.3 Add a recipient with a nickname
+### 5.4 Add a recipient with a nickname
 
 Provide the user id alongside the token so the SDK can populate the `nicks` map Discord expects:
 
@@ -106,7 +120,7 @@ var groupDm = await client
 
 The nickname is shown inside the group DM only; it doesn't change the user's display name elsewhere.
 
-### 5.4 Manage recipients of an existing group DM
+### 5.5 Manage recipients of an existing group DM
 
 Once you have an `IGroupDmChannel` (either freshly created or obtained from `client.GetChannel<IGroupDmChannel>(id)`), you can add or remove members with a single call. **Adding** still requires an OAuth token with `gdm.join`:
 
@@ -122,6 +136,10 @@ await groupDm.RemoveRecipient(bobUserId).ExecuteAsync();
 ### `IDiscordClient.OpenDm(Snowflake userId)`
 
 Returns `IRestAction<IDmChannel>`. Maps to `POST /users/@me/channels` with `{ recipient_id }`. Memoized per user id.
+
+### `IDiscordClient.OpenedDms`
+
+`IReadOnlyList<IDmChannel>`. Synchronous snapshot of every 1-to-1 DM opened during the session. Each read returns a fresh list — no API call, no concurrent-iteration hazard. Group DMs are not included.
 
 ### `IDiscordClient.CreateGroupDm()`
 
