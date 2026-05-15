@@ -3,6 +3,8 @@ Welcome to the DiscoSdk wiki!
 ## Gateway
 
 - [Gateway Intents](Gateway-Intents) — how to declare intents, which features need which intent, and where the SDK enforces them locally.
+- [Permissions](Permissions) — how the SDK translates Discord 403 responses into `InsufficientPermissionException` and how to opt into preflight checks.
+- [API Errors](Api-Errors) — typed Discord REST exception hierarchy (`DiscordApiException` + 4 subclasses) and when to catch each.
 
 ## Commands
 
