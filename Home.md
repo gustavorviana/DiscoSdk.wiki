@@ -12,6 +12,10 @@ Welcome to the DiscoSdk wiki!
 - [Manual Command Handling](Manual-Command-Handling) — programmatic command registration with `SlashCommandBuilder` + a single `IApplicationCommandHandler` switch.
 - [Context Menu Commands](Context-Menu-Commands) — `@user` and `message` action commands.
 
+## Channels
+
+- [Direct Messages](Direct-Messages) — open 1-to-1 DMs, create OAuth-backed group DMs, manage group-DM recipients.
+
 ## Embedded apps
 
 - [Activities](Activities) — launch the bot's embedded Discord Activity from an interaction (`LAUNCH_ACTIVITY` callback) and query running activity instances.
