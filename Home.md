@@ -11,3 +11,7 @@ Welcome to the DiscoSdk wiki!
 - [Slash Commands](Slash-Commands) — attribute-driven `/`-commands with auto-discovery, options, choices, autocomplete and localization.
 - [Manual Command Handling](Manual-Command-Handling) — programmatic command registration with `SlashCommandBuilder` + a single `IApplicationCommandHandler` switch.
 - [Context Menu Commands](Context-Menu-Commands) — `@user` and `message` action commands.
+
+## Embedded apps
+
+- [Activities](Activities) — launch the bot's embedded Discord Activity from an interaction (`LAUNCH_ACTIVITY` callback) and query running activity instances.
