@@ -360,7 +360,7 @@ The full surface is on [`IGuild`](../Src/DiscoSdk/Models/IGuild.cs). Grouped by 
 | Templates | `GetTemplates`, `CreateTemplate` |
 | Invites / integrations / webhooks | `GetInvites`, `GetIntegrations`, `GetWebhooks` |
 | Widget / welcome screen / vanity / preview | `GetWidget`, `EditWidget`, `GetWidgetImage`, `GetWelcomeScreen`, `EditWelcomeScreen`, `GetVanityUrl`, `GetPreview` |
-| Onboarding | `GetOnboarding` |
+| Onboarding | `GetOnboarding`, `EditOnboarding()` |
 | Prune | `GetPruneCount`, `BeginPrune` |
 | MFA / incidents | `ModifyMfaLevel`, `ModifyIncidentActions` |
 | Voice regions | `GetVoiceRegions` |
@@ -385,7 +385,43 @@ await guild
     .ExecuteAsync();
 ```
 
-### 6.2 Active threads in a guild
+### 6.2 Onboarding write-side
+
+`IGuild.EditOnboarding()` returns the same builder you'd get from `(await guild.GetOnboarding().ExecuteAsync()).Modify()`, without the read round-trip — use it when the new config is independent of the current state. The endpoint is a `PUT` so every set field replaces the corresponding slot; fields you leave untouched are preserved by Discord.
+
+```csharp
+await guild.EditOnboarding()
+    .SetEnabled(true)
+    .SetMode(OnboardingMode.OnboardingDefault)
+    .SetDefaultChannelIds(rulesChannelId, generalChannelId, helpChannelId)
+    .AddPrompt(p => p
+        .SetTitle("Pick your tribe")
+        .SetType(OnboardingPromptType.MultipleChoice)
+        .SetRequired(true)
+        .AddOption(o => o
+            .SetTitle("Devs")
+            .SetDescription("Backend, infra, tooling")
+            .AddChannel(generalChannelId)
+            .AddRole(devsRoleId)
+            .SetUnicodeEmoji("🛠️"))
+        .AddOption(o => o
+            .SetTitle("Artists")
+            .AddRole(artistsRoleId)
+            .SetCustomEmoji(paletteEmojiId)))
+    .WithReason("Quarterly onboarding refresh")
+    .ExecuteAsync();
+```
+
+For a more imperative shape — building options/prompts ahead of time and reusing them — use the standalone `OnboardingPromptBuilder` / `OnboardingPromptOptionBuilder` and pass them via `SetPrompts(...)` / `AddOption(builder)` / `AddOption(prebuiltOption)`. The inline `Action<...>` overloads and the prebuilt overloads are interchangeable.
+
+Server-side rules to know:
+
+- When `Enabled` is `true` and the guild lacks the `COMMUNITY` feature, `DefaultChannelIds` must include at least seven channels — Discord rejects fewer.
+- Prompts cap at 50 (the builder also caps options-per-prompt at 50).
+- `OnboardingPromptBuilder.SetId(...)` round-trips an existing prompt's id so Discord matches it to the current row during the PUT replace. Omit it for newly created prompts; Discord assigns the id and returns it on the response.
+- `WithReason(...)` writes the audit-log entry (the endpoint accepts `X-Audit-Log-Reason`).
+
+### 6.3 Active threads in a guild
 
 ```csharp
 // Returns every non-archived thread the bot can see across every parent channel.
