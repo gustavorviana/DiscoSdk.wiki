@@ -197,6 +197,7 @@ These are the spots in DiscoSdk that pre-validate intents before reaching Discor
 | `IGuild.RequestMembers().GetAsync()` with empty query (full member list over gateway) | `GuildMembers` | `RequestGuildMembersAction.SendRequestAsync` |
 | `IGuild.RequestMembers().SetPresences(true).GetAsync()` | `GuildPresences` | `RequestGuildMembersAction.SendRequestAsync` |
 | `DiscordClient.StartAsync` | logs every privileged intent (Information level) when any is set, naming `GuildMembers` / `GuildPresences` / `MessageContent` so operators have a single grep target for Discord close code `4014` | `DiscordClient.LogPrivilegedIntentReminder` |
+| Every `IDiscordEventHandler` registration | declared by `[RequiresIntent(...)]` on the handler marker interface; warn-once per handler type per process if none of the required intents are set | `EventHandlerIntentWarnTracker.CheckAndWarn` |
 
 ### MessageContent exemption-aware warning
 
@@ -212,6 +213,30 @@ If the message is exempt (bot author / bot mentioned / DM / group DM), the warni
 ### Privileged intent startup reminder
 
 When `DiscordClient.StartAsync` runs, it emits a single Information log naming every privileged intent the bot requested. The log is the operator's grep target when a shard close-code-4014's at boot: if the bot opted into a privileged bit without enabling the matching Developer Portal toggle, the line gives a clear "we asked for X" correlation instead of an opaque connection loop. The gateway itself remains the enforcer (Discord rejects the `IDENTIFY` and closes with `4014`); the SDK's role is purely informational.
+
+### Registration-time event handler guard
+
+Every handler marker interface in `DiscoSdk.Events` (e.g. `IMessageCreateHandler`, `IGuildMemberAddHandler`, `IPresenceUpdateHandler`) carries a `[RequiresIntent(...)]` attribute that declares which intents Discord needs in order to deliver the event. When a handler is registered, `EventHandlerIntentWarnTracker` checks the declaration against `client.Intents` and emits a single `Warning` log per handler type per process if none of the required intents are set:
+
+```
+Handler registered for IMessageCreateHandler but the client is missing every intent in GuildMessages, DirectMessages — Discord will not deliver this event and the handler will sit dormant. Add the intent on DiscordClientBuilder.WithIntents and (if privileged) enable it in the Developer Portal. This warning logs once per handler type per process.
+```
+
+Semantics:
+
+- A single `[RequiresIntent(A | B)]` is an **OR** — handler is satisfied if the client has either `A` or `B` (e.g. `MessageCreate` works under `GuildMessages` *or* `DirectMessages`).
+- Stacking multiple `[RequiresIntent(...)]` is an **AND** — every group must be individually satisfied.
+- Handlers with no attribute (e.g. `IInteractionCreateHandler`, `IEntitlementCreateHandler`, `IUserUpdateHandler`) are never gated — they're delivered regardless of intent bitmask.
+
+The guard is advisory, not enforcing: registration always succeeds, the handler stays callable in tests, and Discord remains the only real gate. The warning exists so a missing intent shows up as a single grep target at boot instead of as "my handler runs locally but never fires in production".
+
+### Adding a new handler
+
+When introducing a new `IXxxHandler` marker interface:
+
+1. Look up the intent Discord requires for the event in the [official intents table](https://discord.com/developers/docs/topics/gateway#list-of-intents).
+2. Add `[RequiresIntent(DiscordIntent.X)]` (or `X | Y` if the event fires under multiple intents) above the interface.
+3. The dispatcher picks it up automatically — no other wiring needed.
 
 > 💡 If you're adding a new code path that depends on an intent-gated event, call `IntentGuard.Require(client, DiscordIntent.X, "describe what")` at the entry point. See [§5.4](#54-guard-a-custom-operation-with-intentguard).
 
@@ -231,8 +256,8 @@ You declared a privileged intent in `WithIntents(...)` but didn't enable it in t
 **My bot is in 100+ servers and suddenly stopped receiving member events.**
 Above 100 guilds, privileged intents require Discord verification + whitelist approval. Submit your bot from the developer portal.
 
-**Why doesn't the SDK check intents on event-handler registration too?**
-Event-handler classes are loaded by your DI container; deciding whether to enforce at registration time would require a global table of "this handler implies this intent." Discord simply won't deliver the event, so the handler silently never runs — adding a startup-time check is on the roadmap.
+**My handler class is registered but `HandleAsync` never fires.**
+Check your logs for `Handler registered for IXxxHandler but the client is missing every intent in ...`. The SDK warns once per handler type per process when the registered handler's `[RequiresIntent]` is not satisfied by `client.Intents`. Add the missing intent on `DiscordClientBuilder.WithIntents` (and toggle the Developer Portal switch if the intent is privileged). See [Registration-time event handler guard](#registration-time-event-handler-guard).
 
 **Can I check intents at runtime to feature-flag code?**
 Yes — read `client.Intents` and `HasFlag` (see [§5.3](#53-read-intents-inside-your-own-code)).
