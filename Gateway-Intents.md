@@ -198,6 +198,7 @@ These are the spots in DiscoSdk that pre-validate intents before reaching Discor
 | `IGuild.RequestMembers().SetPresences(true).GetAsync()` | `GuildPresences` | `RequestGuildMembersAction.SendRequestAsync` |
 | `DiscordClient.StartAsync` | logs every privileged intent (Information level) when any is set, naming `GuildMembers` / `GuildPresences` / `MessageContent` so operators have a single grep target for Discord close code `4014` | `DiscordClient.LogPrivilegedIntentReminder` |
 | Every `IDiscordEventHandler` registration | declared by `[RequiresIntent(...)]` on the handler marker interface; warn-once per handler type per process if none of the required intents are set | `EventHandlerIntentWarnTracker.CheckAndWarn` |
+| `client.Guilds.All` / `TryGet(id, out _)` / `GetAsync(id)` cache miss | `Guilds` — without it `GUILD_CREATE` never arrives and the cache stays empty; warn-once per process | `GuildCacheWarnTracker.WarnIfMissing` |
 
 ### MessageContent exemption-aware warning
 
@@ -229,6 +230,16 @@ Semantics:
 - Handlers with no attribute (e.g. `IInteractionCreateHandler`, `IEntitlementCreateHandler`, `IUserUpdateHandler`) are never gated — they're delivered regardless of intent bitmask.
 
 The guard is advisory, not enforcing: registration always succeeds, the handler stays callable in tests, and Discord remains the only real gate. The warning exists so a missing intent shows up as a single grep target at boot instead of as "my handler runs locally but never fires in production".
+
+### Guild cache requires the Guilds intent
+
+`client.Guilds` is populated by the `GUILD_CREATE` gateway frame, which Discord only sends when the bot subscribed to `DiscordIntent.Guilds`. Without the intent, the SDK **short-circuits every accessor** — `All` returns an empty dictionary without touching the cache, `TryGet(...)` returns `false` with `null`, and `GetAsync(id)` returns `null` without issuing the REST round-trip. A single `Warning` per process surfaces the misconfig the first time any accessor takes the short-circuit:
+
+```
+Read the guild cache without the Guilds intent enabled — Discord never sends GUILD_CREATE without it, so the cache will stay empty and every cached lookup returns null. Add DiscordIntent.Guilds on DiscordClientBuilder.WithIntents. This warning logs once per process.
+```
+
+The early return is intentional: hitting REST to back-fill a single guild is technically possible (Discord doesn't gate REST by intent) but the rest of the cache stays empty so the result is misleading. The bot operator has to fix the intent to get a coherent picture, and the SDK refuses to paper over it.
 
 ### Adding a new handler
 
