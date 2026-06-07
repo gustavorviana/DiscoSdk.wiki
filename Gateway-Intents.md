@@ -1,6 +1,6 @@
 # Gateway Intents
 
-> Gateway intents are the subscription bitmask that tells Discord which event categories your bot wants to receive. DiscoSdk validates them locally before sending requests so you get a clear `MissingIntentException` instead of an opaque Discord rejection (or worse: silent empty data).
+> Gateway intents are the subscription bitmask that tells Discord which event categories your bot wants to receive. DiscoSdk validates them locally before sending requests so you get a clear `MissingIntentException` for REST/gateway operations, and a warn-once diagnostic for `MessageContent`-gated property reads — instead of an opaque Discord rejection or silent empty data.
 
 ## Table of contents
 
@@ -182,18 +182,36 @@ Discord's authoritative list: https://discord.com/developers/docs/topics/gateway
 
 ## 7. Where the SDK enforces intents
 
-These are the spots in DiscoSdk that pre-validate intents and throw `MissingIntentException` before reaching Discord. Each is exercised by a test in `Tests/DiscoSdk*.Tests/`.
+These are the spots in DiscoSdk that pre-validate intents before reaching Discord. REST and gateway operations throw `MissingIntentException`; `MessageContent`-gated property reads return empty and warn once per field per process (see [the next subsection](#messagecontent-exemption-aware-warning)). Each row is exercised by a test in `Tests/DiscoSdk*.Tests/`.
 
 | Operation | Required intent | Source |
 |---|---|---|
-| `IMessage.Content` (property read) | `MessageContent` | `MessageWrapper.Content` |
+| `IMessage.Content` (property read) | `MessageContent` (exemption-aware, warn-once) | `MessageWrapper.Content` |
+| `IMessage.Embeds` (property read) | `MessageContent` (exemption-aware, warn-once) | `MessageWrapper.Embeds` |
+| `IMessage.Attachments` (property read) | `MessageContent` (exemption-aware, warn-once) | `MessageWrapper.Attachments` |
+| `IMessage.Components` (property read) | `MessageContent` (exemption-aware, warn-once) | `MessageWrapper.Components` |
+| `IMessage.Poll` (property read) | `MessageContent` (exemption-aware, warn-once) | `MessageWrapper.Poll` |
 | `IMessage.AddReaction / GetReactions / DeleteAllReactionsForEmoji / DeleteAllReactions` | `GuildMessageReactions` (guild msg) or `DirectMessageReactions` (DM msg) | `MessageWrapper.ValidateReactionIntent` |
 | `IReaction.Delete` | `GuildMessageReactions` (guild) or `DirectMessageReactions` (DM) | `ReactionWrapper.ValidateReactionIntent` |
 | `IGuild.GetMembers().ExecuteAsync()` (REST list members) | `GuildMembers` | `MemberPaginationAction.ExecuteAsync` |
 | `IGuild.RequestMembers().GetAsync()` with empty query (full member list over gateway) | `GuildMembers` | `RequestGuildMembersAction.SendRequestAsync` |
 | `IGuild.RequestMembers().SetPresences(true).GetAsync()` | `GuildPresences` | `RequestGuildMembersAction.SendRequestAsync` |
+| `DiscordClient.StartAsync` | logs every privileged intent (Information level) when any is set, naming `GuildMembers` / `GuildPresences` / `MessageContent` so operators have a single grep target for Discord close code `4014` | `DiscordClient.LogPrivilegedIntentReminder` |
 
-The gateway connection itself also rejects an `IDENTIFY` payload whose intent bits include a privileged intent you haven't enabled in the portal — that's enforced by Discord (code `4014`), not by the SDK.
+### MessageContent exemption-aware warning
+
+Discord populates `content` / `embeds` / `attachments` / `components` / `poll` regardless of the `MessageContent` intent when the message is exempt — the bot is the author, the bot is in the mentions, or the channel is a DM / group DM. The SDK mirrors that exemption list and follows the same contract as JDA, discord.py, Discord.Net, and DSharpPlus: **the property returns the value as-is (empty for non-exempt messages without the intent) and never throws**. Throwing on a getter would break `?.Content`, LINQ filters, logging, serialization, and async event handlers — silent-empty + a loud diagnostic is the industry standard.
+
+Diagnostics are explicit:
+
+- **Startup**: `DiscordClient.StartAsync` logs every privileged intent the bot requested (see below).
+- **First access on a missing-intent, non-exempt message**: a single `Warning`-level log per field per process (`Content`, `Embeds`, `Attachments`, `Components`, `Poll`). Warn-once-per-field keeps hot paths (thousands of msgs/min) quiet while still surfacing the misconfig the first time a real user hits it. Subsequent accesses return empty silently.
+
+If the message is exempt (bot author / bot mentioned / DM / group DM), the warning is suppressed entirely — Discord populates the fields anyway, so there is nothing to warn about.
+
+### Privileged intent startup reminder
+
+When `DiscordClient.StartAsync` runs, it emits a single Information log naming every privileged intent the bot requested. The log is the operator's grep target when a shard close-code-4014's at boot: if the bot opted into a privileged bit without enabling the matching Developer Portal toggle, the line gives a clear "we asked for X" correlation instead of an opaque connection loop. The gateway itself remains the enforcer (Discord rejects the `IDENTIFY` and closes with `4014`); the SDK's role is purely informational.
 
 > 💡 If you're adding a new code path that depends on an intent-gated event, call `IntentGuard.Require(client, DiscordIntent.X, "describe what")` at the entry point. See [§5.4](#54-guard-a-custom-operation-with-intentguard).
 
@@ -202,7 +220,7 @@ The gateway connection itself also rejects an `IDENTIFY` payload whose intent bi
 ## 8. Troubleshooting / FAQ
 
 **My handler runs but `message.Content` is always empty.**
-You haven't declared `DiscordIntent.MessageContent`. Note that the SDK now throws `MissingIntentException` on access — the silent-empty failure is gone. Add the intent in code and enable the toggle in the portal.
+You haven't declared `DiscordIntent.MessageContent`. The SDK does not throw on the getter (that would break LINQ, logging, serialization, etc.) — instead, it emits a warn-once log line the first time a non-exempt message's `Content` is accessed without the intent. Check your logs for `Accessed Message.Content without the MessageContent intent`. Add the intent on `DiscordClientBuilder.WithIntents` and enable the toggle in the portal.
 
 **`MissingIntentException: ... The GuildMembers intent is required ...` when I just want to fetch one member.**
 Fetching a *single* member by ID (`GuildClient.GetMemberAsync` / `IGuild.GetMember(id)`) does not require `GuildMembers`. The exception fires for the **list** operations (`GetMembers().ExecuteAsync()` and `RequestMembers().GetAsync()` with empty query). Either supply a query/user-ids filter or enable the intent.
