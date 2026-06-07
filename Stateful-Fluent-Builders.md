@@ -305,6 +305,66 @@ await ban.ExecuteAsync();   // header = "Final removal — confirmed by admin"
 
 A `WithReason` set once and reused is a totally valid pattern: cron jobs that ban members for repeated rule violations can configure the builder once with the moderation policy text, then `ExecuteAsync()` for each member.
 
+## Cloning an embed: `EmbedBuilder.From`
+
+When you need to mutate a received embed (flip color on a reaction, append a field on an update, edit a tagged announcement) rather than rebuild it from scratch, hydrate a builder from the existing `Embed` model via the static factory:
+
+```csharp
+var clone = EmbedBuilder
+    .From(message.Embeds[0])
+    .SetColor(new Color(0x00FF00))
+    .AddField("Acknowledged by", actor.Mention, inline: true)
+    .Build();
+
+await message.Edit().SetEmbeds(clone).ExecuteAsync();
+```
+
+`EmbedBuilder.From` bypasses the title-required guard the public constructor enforces — Discord-issued embeds often have a null title (provider-only embeds, link previews, etc.). The clone is independent: mutating the builder does not affect the source `Embed`.
+
+## Forking a message: `IMessage.ToBuilder`
+
+`message.ToBuilder()` returns a fresh `ISendMessageRestAction` pre-populated with the message's content and embeds (cloned via `EmbedBuilder.From`). Use it when you want to repost a near-copy with tweaks:
+
+```csharp
+// Same channel — restate the message with a prefix.
+await message
+    .ToBuilder()
+    .SetContent("[edited] " + message.Content)
+    .ExecuteAsync();
+
+// Different channel — copy to a log channel.
+await message
+    .ToBuilder(logChannel)
+    .AddEmbeds(new EmbedBuilder("Forwarded from").SetDescription(message.Channel.Mention).Build())
+    .ExecuteAsync();
+```
+
+What's carried over:
+
+| Field | Source on `Message` | Builder setter | Notes |
+|---|---|---|---|
+| Content | `Content` | `SetContent` | Read through the guarded property — see below |
+| Embeds | `Embeds` | `SetEmbeds` | Each embed is **deep-cloned** via `EmbedBuilder.From` |
+| Components | `Components` | `AddComponent` per row | Wire references re-used; mutating them mutates the source |
+| TTS | `Tts` | `SetTts(true)` | Only re-set when source was TTS |
+| Stickers | `StickerItems[*].Id` | `SetStickers` | IDs only — Discord re-resolves server-side, max 3 |
+| Poll | `Pool` | `SetPoll` | Same Poll object reference |
+| `MessageReference` | `MessageReference` | `SetMessageReference` | Preserves reply *and* forward type |
+| `SuppressNotifications` flag | `Flags` | `SetSuppressNotifications(true)` | |
+| `SuppressEmbeds` flag | `Flags` | `SetSuppressEmbeds(true)` | |
+| `Ephemeral` flag | `Flags` | `SetEphemeral(true)` | Only meaningful inside an interaction send path |
+
+What's NOT carried over:
+
+- **Attachments.** Discord requires fresh file bytes on every send; re-upload via `AttachFile(...)` if needed.
+- **AllowedMentions.** Discord doesn't echo it on the wire — re-declare via `SetAllowedMentions(...)` if you need a non-default policy.
+- **Pinned / EditedTimestamp / Author / Reactions / Mentions / etc.** These are server-side projections of the source message, not inputs to a new send.
+
+Caveats:
+
+- **Content / Embeds / Components / Poll reads go through the `MessageContent`-intent guard.** Without the intent and outside the exemption list (bot author / bot mentioned / DM), the warn-once log fires and those fields come back empty. See [Gateway Intents](Gateway-Intents).
+- For semantically identical Discord-side forwarding (frozen snapshot, no edits, no per-field overrides), use `IMessage.ForwardTo(target)` instead — see [Forwarding Messages](Forwarding-Messages).
+
 ## Summary
 
-Builders in DiscoSdk are **mutable, reusable handles** to a Discord operation. They configure cheaply, execute many times, and never forget their state across executions. The only collection-level surprise is that `Add*`/`Attach*` methods accumulate — pair them with `Clear*` (or replacing setters like `SetEmbeds`) when reusing the builder for a fresh payload. Audit-loggable mutations carry an extra `WithReason(string)` setter that surfaces as `X-Audit-Log-Reason` on the wire — see the section above.
+Builders in DiscoSdk are **mutable, reusable handles** to a Discord operation. They configure cheaply, execute many times, and never forget their state across executions. The only collection-level surprise is that `Add*`/`Attach*` methods accumulate — pair them with `Clear*` (or replacing setters like `SetEmbeds`) when reusing the builder for a fresh payload. Audit-loggable mutations carry an extra `WithReason(string)` setter that surfaces as `X-Audit-Log-Reason` on the wire — see the section above. `EmbedBuilder.From` and `IMessage.ToBuilder` cover the "I have an existing object, give me a builder" lifecycle the constructors can't.
