@@ -274,7 +274,25 @@ await guildChannel.Delete()
 Two type-system carriers, depending on the surface:
 
 - **`IRestActionWithReason<TSelf>`** — mix-in that adds `WithReason(string)` to a builder or bare action. Every audit-loggable mutation builder inherits it; `IReasonedRestAction` / `IReasonedRestAction<T>` are the bare-action specialisations for endpoints whose only configuration knob is the reason itself.
-- **`IReasonedDeletable`** — the audit-loggable counterpart of `IDeletable`. Shadows `Delete()` with a covariant `IReasonedRestAction` return, so an entity that implements it exposes a `Delete().WithReason(...)` chain. Plain `IDeletable` stays on entities whose deletion Discord does not record (reactions, DM/group-DM closes, application emoji).
+- **`IReasonedDeletable`** — the audit-loggable counterpart of `IDeletable`. Shadows `Delete()` with a covariant `IReasonedRestAction` return, so an entity that implements it exposes a `Delete().WithReason(...)` chain. Plain `IDeletable` stays on entities whose deletion Discord does not record (reactions, DM/group-DM closes, message deletes when the bot is not the author).
+
+Implementations as of today:
+
+| Entity | Edit/Modify builder | `Delete()` | Notes |
+|---|---|---|---|
+| `IGuild` | `IEditGuildAction` (`WithReason`) | `IReasonedRestAction` | |
+| `IRole` | `IRoleAction` (`WithReason`) | `IReasonedRestAction` | Plus `IModifyRolePositionsAction` for bulk reorder |
+| `IGuildChannelBase` | `IModifyChannelAction` (`WithReason`) | `IReasonedRestAction` | |
+| `IEmoji` (guild) | `IEditEmojiAction` (`WithReason`) | `IReasonedRestAction` | Application emojis implement the same interface — `WithReason` is harmless but ignored by Discord |
+| `ISticker` | `IModifyGuildStickerAction` (`WithReason`) | `IReasonedRestAction` | |
+| `IWebhook` | `IModifyWebhookAction` (`WithReason`) | `IReasonedRestAction` | |
+| `IInvite` | — | `IReasonedRestAction` | Invites are immutable |
+| `IIntegration` | — | `IReasonedRestAction` | |
+| `IGuildScheduledEvent` | `IModifyScheduledEventAction` (`WithReason`) | `IReasonedRestAction` | |
+| `IAutoModerationRule` | `IModifyAutoModerationRuleAction` (`WithReason`) | `IReasonedRestAction` | |
+| `IStageInstance` | `IModifyStageInstanceAction` (`WithReason`) | `IReasonedRestAction` | |
+| `IMessage` | `IEditMessageRestAction` (no reason — message edits aren't audited) | `IReasonedRestAction` | Bot-author message deletes don't audit; cross-author moderator deletes do |
+| `IGuildTemplate` | plain `IRestAction` | plain `IRestAction` | Discord doesn't accept reason on template ops |
 
 The distinction is honest by design: the type system surfaces `WithReason` only where Discord actually persists the reason. The absence of `WithReason` at a call site is itself a signal that the endpoint is not audit-loggable, not a forgotten setter.
 
