@@ -137,14 +137,26 @@ Every setter is optional. Unset setters omit the field from the PATCH body — D
 ### 5.3 Manage members (kick, ban, timeout, modify, search)
 
 ```csharp
-await guild.KickMember(userId).ExecuteAsync();
-await guild.BanMember(userId, deleteMessageDays: 7).ExecuteAsync();
-await guild.UnbanMember(userId).ExecuteAsync();
-await guild.BulkBan(new[] { user1, user2, user3 }, deleteMessageSeconds: 60 * 60 * 24).ExecuteAsync();
+await guild.KickMember(userId)
+    .WithReason("Repeated harassment after final warning")
+    .ExecuteAsync();
+
+await guild.BanMember(userId, deleteMessageDays: 7)
+    .WithReason("Raid coordination — autoban list")
+    .ExecuteAsync();
+
+await guild.UnbanMember(userId)
+    .WithReason("Appeal accepted by mod team")
+    .ExecuteAsync();
+
+await guild.BulkBan(new[] { user1, user2, user3 }, deleteMessageSeconds: 60 * 60 * 24)
+    .WithReason("Spam ring identified by anti-raid bot")
+    .ExecuteAsync();
 
 // Timeout (member.communication_disabled_until) — use the builder, not a sentinel timestamp.
 await guild.ModifyMember(userId)
     .Timeout(DateTimeOffset.UtcNow + TimeSpan.FromMinutes(30))
+    .WithReason("Cooldown after heated argument in #general")
     .ExecuteAsync();
 
 await guild.ModifyMember(userId).ClearTimeout().ExecuteAsync();
@@ -152,6 +164,8 @@ await guild.ModifyMember(userId).ClearTimeout().ExecuteAsync();
 // Move someone to a voice channel without joining/leaving the call.
 await guild.ModifyMember(userId).MoveToVoiceChannel(voiceChannelId).ExecuteAsync();
 ```
+
+Every moderation builder accepts `WithReason(string)` — see the [Audit log reason](Stateful-Fluent-Builders#audit-log-reason-withreason) section for the full type contract and validation rules.
 
 ### 5.4 Pull every member into memory
 
