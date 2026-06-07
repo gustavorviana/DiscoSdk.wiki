@@ -350,7 +350,8 @@ The full surface is on [`IGuild`](../Src/DiscoSdk/Models/IGuild.cs). Grouped by 
 | Members (gateway) | `RequestMembers` |
 | Bans | `BanMember`, `UnbanMember`, `GetBan`, `GetBans`, `BulkBan` |
 | Channels | `CreateChannel`, `GetChannel`, `GetChannels`, `GetTextChannels`, `GetVoiceChannels`, `GetAfkChannel`, `GetSystemChannel`, `GetRulesChannel`, `GetPublicUpdatesChannel`, `ModifyChannelPositions` |
-| Roles | `CreateRole`, `GetRoles` |
+| Roles | `CreateRole`, `GetRoles`, `GetRole(roleId)`, `ModifyRolePositions()` |
+| Threads | `ListActiveThreads()` |
 | Emojis | `CreateEmoji` (REST list / get currently exposed via `Emojis` snapshot only) |
 | Stickers | `GetStickers`, `GetSticker`, `CreateSticker` |
 | Auto-moderation | `GetAutoModerationRules`, `GetAutoModerationRule`, `CreateAutoModerationRule` |
@@ -366,6 +367,32 @@ The full surface is on [`IGuild`](../Src/DiscoSdk/Models/IGuild.cs). Grouped by 
 | Commands | `Commands` (per-guild application commands) |
 
 Read snapshot: every property on `IGuild` is a getter — see the [interface source](../Src/DiscoSdk/Models/IGuild.cs) for the full list.
+
+### 6.1 Roles — single fetch + bulk reorder
+
+```csharp
+// Fetch a single role without pulling the entire list. Backed by Discord's
+// dedicated GET /guilds/{guild.id}/roles/{role.id} (introduced 2024).
+IRole? mod = await guild.GetRole(moderatorRoleId).ExecuteAsync();
+
+// Bulk reorder — Discord rebalances neighbours automatically. Omitted roles
+// keep their current position. Optional audit-log reason.
+await guild
+    .ModifyRolePositions()
+    .Move(moderatorRoleId, position: 5)
+    .Move(supportRoleId, position: 4, lockPermissions: true)
+    .WithReason("Reorder support hierarchy")
+    .ExecuteAsync();
+```
+
+### 6.2 Active threads in a guild
+
+```csharp
+// Returns every non-archived thread the bot can see across every parent channel.
+// Membership state for threads the bot already joined arrives via THREAD_MEMBER_UPDATE
+// / THREAD_MEMBERS_UPDATE events — the call itself just enumerates threads.
+IReadOnlyList<IGuildThreadChannel> active = await guild.ListActiveThreads().ExecuteAsync();
+```
 
 ---
 
