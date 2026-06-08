@@ -17,19 +17,24 @@ var client = DiscordClientBuilder.Create("token")
     .WithMemberCachePolicy(MemberCachePolicy.Online)
     .Build();
 
-// Read from the cache + REST fallback:
-var member = await client.Members.GetAsync(guildId, userId);
+// Per-guild surface (cache + REST + gateway op-8, all deferred via IRestAction):
+var members = guild.Members;
 
-// Cache-only access (no REST fallback):
-var cached = await client.Members.GetAsync(guildId, userId, MemberFetchMode.CacheOnly);
+// Cache-then-REST resolve (default mode):
+var member = await members.Get(userId).ExecuteAsync();
 
-// Per-guild iteration:
-await foreach (var m in client.Members.OfGuild(guildId).GetCachedAsync())
+// Cache-only — never hits REST:
+var cached = await members.Get(userId, MemberFetchMode.CacheOnly).ExecuteAsync();
+
+// Sync cache iteration (in-memory, no I/O):
+foreach (var m in members.GetCached())
     Console.WriteLine(m.EffectiveName);
 
-// Or via IGuild:
-var scope = guild.Members;
-var count = await scope.GetCachedCountAsync();
+int count = members.GetCachedCount();
+
+// Cross-guild manager — same engine, exposes ValueTask APIs for guildId-only callers:
+var byId = await client.Members.GetAsync(guildId, userId);
+var scope = client.Members.OfGuild(guildId); // same IGuildMembers as guild.Members
 ```
 
 Defaults:
@@ -124,14 +129,30 @@ client = DiscordClientBuilder.Create(token)
     .Build();
 ```
 
-## Reading the cache — `IMemberManager` & `IGuildMemberScope`
+## Reading the cache — `IMemberManager` & `IGuildMembers`
 
-Two equivalent entry points:
+Two entry points:
 
-- `IDiscordClient.Members` — cross-guild manager. Use when only the IDs are available.
-- `IGuild.Members` — pre-bound scope for a known guild.
+- `IDiscordClient.Members` (`IMemberManager`) — cross-guild engine. Use when only the IDs are available; exposes a `ValueTask`-based `GetAsync(guildId, userId, mode)` and `OfGuild(guildId)` to get a per-guild surface.
+- `IGuild.Members` (`IGuildMembers`) — per-guild surface pre-bound to the wrapper. Every public method returns an `IRestAction<T>` or a deferred builder, matching the rest of `IGuild`.
 
-`MemberFetchMode` controls how `GetAsync` traverses the cache and the REST fallback:
+### `IGuildMembers` surface
+
+| Method | Returns | Notes |
+|---|---|---|
+| `Get(userId, mode = CacheThenRest)` | `IRestAction<IMember?>` | Single resolve. `MemberFetchMode` controls cache/REST traversal. |
+| `List()` | `IMemberPaginationAction` | Paginated REST `List Guild Members`. Requires `GuildMembers` intent. |
+| `Search(query, limit?)` | `IRestAction<IReadOnlyList<IMember>>` | Username/nickname prefix search via REST. |
+| `Request()` | `IRequestGuildMembersAction` | Gateway op-8 Request Guild Members — buffered or streamed. |
+| `GetCached()` | `IEnumerable<IMember>` | **Sync.** Lazy enumerator over the in-memory partition. No I/O. |
+| `GetCachedCount()` | `int` | **Sync.** Current partition size. |
+| `GuildId` | `Snowflake` | The pre-bound guild id. |
+
+Cache reads are deliberately **synchronous** — the storage is a process-local `ConcurrentDictionary`, so there is no I/O to await. Network-touching methods (`Get`, `List`, `Search`, `Request`) are deferred via `IRestAction`/builder so callers can configure them before execution.
+
+### `MemberFetchMode`
+
+Controls how `Get` traverses the cache and the REST fallback:
 
 | Mode | Behavior |
 |---|---|
@@ -139,15 +160,13 @@ Two equivalent entry points:
 | `CacheThenRest` (default) | Cache hit returns immediately. Miss falls back to REST and writes back when the policy accepts the result. |
 | `RestOnly` | Skip the cache entirely. REST result is still written back when the policy accepts it. |
 
-`IGuildMemberScope.GetCachedAsync` enumerates the cache snapshot for one guild — the underlying iteration is bounded by the guild's partition, never by the global cache size.
-
 ## Lifecycle
 
 The SDK manages the partition lifecycle automatically:
 - The cache is **seeded from the `GUILD_CREATE` snapshot** — every entry in the payload's
   `members[]` array is evaluated against the policy and accepted entries land in the cache
   before any user code runs. Large guilds (above Discord's `large_threshold`) ship an empty
-  array; for those, use `IGuild.RequestMembers()` to populate the cache via
+  array; for those, use `guild.Members.Request()` (gateway op-8) to populate the cache via
   `GUILD_MEMBERS_CHUNK`.
 - Entries are upserted on `GUILD_MEMBER_ADD` and `GUILD_MEMBER_UPDATE` when the policy accepts.
   When an update flips the policy decision to reject, the existing entry is evicted so the
@@ -167,7 +186,10 @@ The member cache is fed by gateway events. Without the right intents Discord nev
 |---|---|
 | `GUILD_MEMBER_ADD/UPDATE/REMOVE` events | `DiscordIntent.GuildMembers` (privileged) |
 | `MemberCachePolicy.Online` (`OnlinePolicy`) | `DiscordIntent.GuildPresences` (privileged) + `PresenceCacheFlag.ClientStatus` enabled (see [Presence Cache](Presence-Cache)) |
-| `IGuild.GetMember(userId)` REST call | None |
+| `IGuild.Members.Get(userId, RestOnly)` REST call | None |
+| `IGuild.Members.List()` | `DiscordIntent.GuildMembers` (privileged) |
+| `IGuild.Members.Request()` (full list) | `DiscordIntent.GuildMembers` (privileged) |
+| `IGuild.Members.Request().SetPresences(true)` | + `DiscordIntent.GuildPresences` (privileged) |
 
 See [Gateway Intents](Gateway-Intents) for the full intent reference.
 For status / activity reads via `IMember.OnlineStatus` / `Activities` (which `OnlinePolicy`
@@ -180,4 +202,4 @@ bit is enabled.
 | Knob | Default | Override |
 |---|---|---|
 | Policy | `MemberCachePolicy.All` | `WithMemberCachePolicy(preset)` / `WithMemberCachePolicy(IMemberCachePolicy)` / `WithMemberCachePolicy(MemberCachePolicyBuilder)` / `WithMemberCachePolicy(PolicyMode, Action<MemberCachePolicyBuilder>)` |
-| Fetch mode | `MemberFetchMode.CacheThenRest` | Pass explicit `mode` to `GetAsync` |
+| Fetch mode | `MemberFetchMode.CacheThenRest` | Pass explicit `mode` to `IGuildMembers.Get` / `IMemberManager.GetAsync` |

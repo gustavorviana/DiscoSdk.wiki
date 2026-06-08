@@ -193,9 +193,9 @@ These are the spots in DiscoSdk that pre-validate intents before reaching Discor
 | `IMessage.Poll` (property read) | `MessageContent` (exemption-aware, warn-once) | `MessageWrapper.Poll` |
 | `IMessage.AddReaction / GetReactions / DeleteAllReactionsForEmoji / DeleteAllReactions` | `GuildMessageReactions` (guild msg) or `DirectMessageReactions` (DM msg) | `MessageWrapper.ValidateReactionIntent` |
 | `IReaction.Delete` | `GuildMessageReactions` (guild) or `DirectMessageReactions` (DM) | `ReactionWrapper.ValidateReactionIntent` |
-| `IGuild.GetMembers().ExecuteAsync()` (REST list members) | `GuildMembers` | `MemberPaginationAction.ExecuteAsync` |
-| `IGuild.RequestMembers().GetAsync()` with empty query (full member list over gateway) | `GuildMembers` | `RequestGuildMembersAction.SendRequestAsync` |
-| `IGuild.RequestMembers().SetPresences(true).GetAsync()` | `GuildPresences` | `RequestGuildMembersAction.SendRequestAsync` |
+| `IGuild.Members.List().ExecuteAsync()` (REST list members) | `GuildMembers` | `MemberPaginationAction.ExecuteAsync` |
+| `IGuild.Members.Request().GetAsync()` with empty query (full member list over gateway) | `GuildMembers` | `RequestGuildMembersAction.SendRequestAsync` |
+| `IGuild.Members.Request().SetPresences(true).GetAsync()` | `GuildPresences` | `RequestGuildMembersAction.SendRequestAsync` |
 | `DiscordClient.StartAsync` | logs every privileged intent (Information level) when any is set, naming `GuildMembers` / `GuildPresences` / `MessageContent` so operators have a single grep target for Discord close code `4014` | `DiscordClient.LogPrivilegedIntentReminder` |
 | Every `IDiscordEventHandler` registration | declared by `[RequiresIntent(...)]` on the handler marker interface; warn-once per handler type per process if none of the required intents are set | `EventHandlerIntentWarnTracker.CheckAndWarn` |
 | `client.Guilds.All` / `TryGet(id, out _)` / `GetAsync(id)` cache miss | `Guilds` — without it `GUILD_CREATE` never arrives and the cache stays empty; warn-once per process | `GuildCacheWarnTracker.WarnIfMissing` |
@@ -259,7 +259,7 @@ When introducing a new `IXxxHandler` marker interface:
 You haven't declared `DiscordIntent.MessageContent`. The SDK does not throw on the getter (that would break LINQ, logging, serialization, etc.) — instead, it emits a warn-once log line the first time a non-exempt message's `Content` is accessed without the intent. Check your logs for `Accessed Message.Content without the MessageContent intent`. Add the intent on `DiscordClientBuilder.WithIntents` and enable the toggle in the portal.
 
 **`MissingIntentException: ... The GuildMembers intent is required ...` when I just want to fetch one member.**
-Fetching a *single* member by ID (`GuildClient.GetMemberAsync` / `IGuild.GetMember(id)`) does not require `GuildMembers`. The exception fires for the **list** operations (`GetMembers().ExecuteAsync()` and `RequestMembers().GetAsync()` with empty query). Either supply a query/user-ids filter or enable the intent.
+Fetching a *single* member by ID (`GuildClient.GetMemberAsync` / `IGuild.Members.Get(id)`) does not require `GuildMembers`. The exception fires for the **list** operations (`Members.List().ExecuteAsync()` and `Members.Request().GetAsync()` with empty query). Either supply a query/user-ids filter or enable the intent.
 
 **The bot disconnects right after starting with code `4014`.**
 You declared a privileged intent in `WithIntents(...)` but didn't enable it in the developer portal. Toggle the corresponding switch on the *Bot* page of your application.

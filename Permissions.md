@@ -133,7 +133,7 @@ using DiscoSdk.Models.Enums;
 
 async Task BulkDeleteSafelyAsync(IGuildTextChannel channel, Snowflake[] messageIds)
 {
-    var self = await channel.Guild.GetMember(Snowflake.Parse(client.BotUser.Id)).ExecuteAsync()
+    var self = await channel.Guild.Members.Get(Snowflake.Parse(client.BotUser.Id)).ExecuteAsync()
         ?? throw new InvalidOperationException("Bot is not a member of this guild.");
 
     var perms = channel.GetPermission(self);

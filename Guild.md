@@ -51,7 +51,7 @@ You will **not** use `IGuild` directly when:
 - A bot client built via `DiscordClientBuilder` (see [Home](Home)).
 - A `Snowflake` for the target guild (typically captured from a gateway event or a slash-command context).
 - For a few surfaces, specific intents — see the relevant subsection below or the [Gateway Intents](Gateway-Intents) page:
-  - Listing / streaming members (`GetMembers`, `RequestMembers` full): `GuildMembers` (privileged).
+  - Listing / streaming members (`Members.List`, `Members.Request` full): `GuildMembers` (privileged).
   - Auto-moderation events: `AutoModerationConfiguration` / `AutoModerationExecution`.
 - For destructive operations: the matching Discord permission on the bot's member object in the guild (e.g. `KickMembers` for `KickMember`, `ManageRoles` for `CreateRole`). Failures surface as [`InsufficientPermissionException`](Permissions).
 
@@ -89,7 +89,7 @@ Every `*Async` call returns a fresh domain object built from Discord's response 
 
 Property getters (`Id`, `Name`, `Roles`, `Emojis`, `Description`, `MaxMembers`, …) return whatever the SDK had at the moment the cached `IGuild` was last refreshed by a gateway event. They never trigger an HTTP call.
 
-Every method returning `IRestAction*` or a builder action (`Edit`, `CreateChannel`, `BanMember`, `GetMembers`, `GetAuditLogs`, …) constructs an action object — see [Stateful Fluent Builders](Stateful-Fluent-Builders). No request is issued until you call `ExecuteAsync` / `GetAsync` / `StreamAsync` on it.
+Every method returning `IRestAction*` or a builder action (`Edit`, `CreateChannel`, `BanMember`, `Members.List`, `GetAuditLogs`, …) constructs an action object — see [Stateful Fluent Builders](Stateful-Fluent-Builders). No request is issued until you call `ExecuteAsync` / `GetAsync` / `StreamAsync` on it.
 
 ### 4.2 Identity vs lifecycle
 
@@ -103,11 +103,14 @@ Member retrieval has three distinct shapes. Pick the right one for your workload
 
 | Method | Transport | Input | Cost | Best for |
 |---|---|---|---|---|
-| `GetMembers()` | REST `GET /guilds/:id/members` (paginated, 1000/page) | none — walks every member | REST bucket budget; needs **GuildMembers** | One-off snapshot of a small/medium guild. |
-| `SearchMembers(query, limit)` | REST `GET /guilds/:id/members/search` | username/nickname prefix | One REST call; no intent | Autocomplete / user-picker by typed name. |
-| `RequestMembers()` | Gateway op 8 (WebSocket) | full / prefix / user-id list | Zero REST budget; intent depends on shape | Warming cache for a large guild, or fetching a known batch of IDs cheaply. |
+| `Members.List()` | REST `GET /guilds/:id/members` (paginated, 1000/page) | none — walks every member | REST bucket budget; needs **GuildMembers** | One-off snapshot of a small/medium guild. |
+| `Members.Search(query, limit)` | REST `GET /guilds/:id/members/search` | username/nickname prefix | One REST call; no intent | Autocomplete / user-picker by typed name. |
+| `Members.Request()` | Gateway op 8 (WebSocket) | full / prefix / user-id list | Zero REST budget; intent depends on shape | Warming cache for a large guild, or fetching a known batch of IDs cheaply. |
+| `Members.Get(userId)` | Cache → REST fallback (mode-controlled) | single user id | One REST call worst case; no intent | Resolving a known member by id. |
 
-If you only need a handful of named users, use `SearchMembers`. If you need the whole guild, prefer `RequestMembers()` over `GetMembers()` — it doesn't compete with your other REST calls for bucket budget.
+All four sit on the `IGuildMembers` surface returned by `IGuild.Members` — see [Member Cache](Member-Cache) for the cache-side methods (`GetCached`, `GetCachedCount`) and `MemberFetchMode`.
+
+If you only need a handful of named users, use `Members.Search`. If you need the whole guild, prefer `Members.Request()` over `Members.List()` — it doesn't compete with your other REST calls for bucket budget.
 
 ---
 
@@ -171,10 +174,10 @@ Every moderation builder accepts `WithReason(string)` — see the [Audit log rea
 
 ```csharp
 // REST batch fetch (requires GuildMembers intent). Returns a single materialised array.
-IMember[] members = await guild.GetMembers().ExecuteAsync();
+IMember[] members = await guild.Members.List().ExecuteAsync();
 
 // True streaming uses the gateway path — no REST budget, members arrive chunk-by-chunk.
-await foreach (var member in guild.RequestMembers().StreamAsync())
+await foreach (var member in guild.Members.Request().StreamAsync())
 {
     // process member as soon as it arrives
 }
@@ -185,7 +188,7 @@ Use the REST batch when the guild is small (≤ a few thousand) and you want a d
 ### 5.5 Find a user by name in the user picker
 
 ```csharp
-var matches = await guild.SearchMembers(query: "alice", limit: 20).ExecuteAsync();
+var matches = await guild.Members.Search(query: "alice", limit: 20).ExecuteAsync();
 ```
 
 No intent required. Returns up to 1000 results; do not use to paginate the whole guild.
@@ -194,10 +197,10 @@ No intent required. Returns up to 1000 results; do not use to paginate the whole
 
 ```csharp
 // Requires GuildMembers intent for empty query; cache events come back as GUILD_MEMBERS_CHUNK.
-await guild.RequestMembers().GetAsync();
+await guild.Members.Request().GetAsync();
 
 // Or fetch a known batch of users without touching the REST budget:
-await guild.RequestMembers()
+await guild.Members.Request()
     .SetUserIds(new[] { id1, id2, id3 })
     .GetAsync();
 ```
@@ -346,8 +349,9 @@ The full surface is on [`IGuild`](../Src/DiscoSdk/Models/IGuild.cs). Grouped by 
 | Group | Methods |
 |---|---|
 | Lifecycle | `Edit`, `Delete`, `Leave` |
-| Members (REST) | `GetMembers`, `GetMember`, `SearchMembers`, `AddMember`, `ModifyMember`, `ModifyCurrentMember`, `AddMemberRole`, `RemoveMemberRole`, `KickMember` |
-| Members (gateway) | `RequestMembers` |
+| Members (read — `IGuild.Members`) | `Members.Get`, `Members.List`, `Members.Search`, `Members.GetCached`, `Members.GetCachedCount` |
+| Members (write — on `IGuild` directly) | `AddMember`, `ModifyMember`, `ModifyCurrentMember`, `AddMemberRole`, `RemoveMemberRole`, `KickMember` |
+| Members (gateway — `IGuild.Members`) | `Members.Request` |
 | Bans | `BanMember`, `UnbanMember`, `GetBan`, `GetBans`, `BulkBan` |
 | Channels | `CreateChannel`, `GetChannel`, `GetChannels`, `GetTextChannels`, `GetVoiceChannels`, `GetAfkChannel`, `GetSystemChannel`, `GetRulesChannel`, `GetPublicUpdatesChannel`, `ModifyChannelPositions` |
 | Roles | `CreateRole`, `GetRoles`, `GetRole(roleId)`, `ModifyRolePositions()` |
@@ -434,8 +438,8 @@ IReadOnlyList<IGuildThreadChannel> active = await guild.ListActiveThreads().Exec
 
 ## 7. Troubleshooting / FAQ
 
-**`MissingIntentException` when I call `GetMembers()`.**
-Discord's *List Guild Members* endpoint requires the privileged `GuildMembers` intent. The SDK pre-validates and throws before hitting the network — see [Gateway Intents](Gateway-Intents). Either enable the intent in the builder *and* in the developer portal, or switch to `SearchMembers(query)` (no intent) for name lookups.
+**`MissingIntentException` when I call `Members.List()`.**
+Discord's *List Guild Members* endpoint requires the privileged `GuildMembers` intent. The SDK pre-validates and throws before hitting the network — see [Gateway Intents](Gateway-Intents). Either enable the intent in the builder *and* in the developer portal, or switch to `Members.Search(query)` (no intent) for name lookups.
 
 **My `Edit()` returned without error but the change didn't appear.**
 Property getters on `IGuild` return the cached snapshot, not the just-edited state. Re-fetch via `client.Guilds.GetAsync(guildId)` or wait for the `GUILD_UPDATE` gateway event to refresh the cache.
