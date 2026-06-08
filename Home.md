@@ -33,6 +33,7 @@ Welcome to the DiscoSdk wiki!
 - [Guild Prune](Guild-Prune) — `guild.Prune.*` surface (count + begin).
 - [Member Cache](Member-Cache) — `guild.Members.*` + `IDiscordClient.Members`: cache policies, fetch modes, intent requirements.
 - [Sticker Cache](Sticker-Cache) — `guild.Stickers.*` + `IDiscordClient.Stickers`: opt-in cache flag, fetch modes.
+- [Guild Soundboard](Guild-Soundboard) — `guild.Soundboard.*` surface: list / get / create sounds, audio buffer format limits, per-tier quotas.
 - [Presence Cache](Presence-Cache) — configurable presence cache, `IActivity` surface, intent matrix.
 
 ## Channels

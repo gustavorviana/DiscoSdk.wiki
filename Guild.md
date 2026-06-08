@@ -357,6 +357,7 @@ The full surface is on [`IGuild`](../Src/DiscoSdk/Models/IGuild.cs). Grouped by 
 | **Roles** ([wiki](Guild-Roles)) | `guild.Roles.*` — `Create`, `Get`, `GetAll`, `ModifyPositions`, `GetCached`, `GetCachedCount` |
 | **Emojis** ([wiki](Guild-Emojis)) | `guild.Emojis.*` — `Create`, `GetCached`, `GetCachedCount` |
 | **Stickers** ([wiki](Sticker-Cache)) | `guild.Stickers.*` — `Get`, `GetAll`, `GetCached`, `GetCachedCount`, `Create` |
+| **Soundboard** ([wiki](Guild-Soundboard)) | `guild.Soundboard.*` — `GetAll`, `Get`, `Create` |
 | **Auto-moderation** ([wiki](Guild-Auto-Moderation)) | `guild.AutoModeration.*` — `Get`, `GetAll`, `Create` |
 | **Scheduled events** ([wiki](Guild-Scheduled-Events)) | `guild.ScheduledEvents.*` — `Get`, `GetAll`, `Create` |
 | **Widget** ([wiki](Guild-Widget)) | `guild.Widget.*` — `IsEnabled`, `ChannelId`, `Get`, `Edit`, `GetImage` |
