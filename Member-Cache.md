@@ -144,9 +144,20 @@ Two equivalent entry points:
 ## Lifecycle
 
 The SDK manages the partition lifecycle automatically:
+- The cache is **seeded from the `GUILD_CREATE` snapshot** — every entry in the payload's
+  `members[]` array is evaluated against the policy and accepted entries land in the cache
+  before any user code runs. Large guilds (above Discord's `large_threshold`) ship an empty
+  array; for those, use `IGuild.RequestMembers()` to populate the cache via
+  `GUILD_MEMBERS_CHUNK`.
 - Entries are upserted on `GUILD_MEMBER_ADD` and `GUILD_MEMBER_UPDATE` when the policy accepts.
+  When an update flips the policy decision to reject, the existing entry is evicted so the
+  cache reflects the current rule.
 - Entries are removed on `GUILD_MEMBER_REMOVE`.
 - The entire per-guild partition is dropped on `GUILD_DELETE` so leaving a guild releases its memory.
+
+The member cache is the **single source of truth** for member data. After `GUILD_CREATE`
+seeding, the SDK clears the `members[]` array on the cached `Guild` POCO so the same data
+never lives in two places.
 
 ## Intents
 
