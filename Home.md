@@ -21,6 +21,7 @@ Welcome to the DiscoSdk wiki!
 ## Guilds
 
 - [Guild](Guild) — `IGuild` surface index: read snapshot, member management, channels, roles, emojis / stickers / soundboard sounds, audit logs, auto-moderation, scheduled events, templates, prune, incident actions.
+- [Member Cache](Member-Cache) — pluggable member cache: preset policies, custom policy builder, swappable storage backend (`ICacheProvider`), per-guild stores, intent requirements.
 
 ## Channels
 
