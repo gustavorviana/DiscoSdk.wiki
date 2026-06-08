@@ -1,6 +1,6 @@
 # Observability
 
-> DiscoSdk publishes metrics on a single <code>System.Diagnostics.Metrics.Meter</code> named <code>"DiscoSdk"</code> and (in later phases) distributed traces on a matching <code>System.Diagnostics.ActivitySource</code>. Every instrument is a no-op until a listener attaches — bots that don't opt in pay zero overhead. This page covers the **Phase 1** surface: a foundation entry point and five core instruments. Subsequent phases bring tracing, structured-logging conventions, and the remaining metrics.
+> DiscoSdk publishes metrics on a single <code>System.Diagnostics.Metrics.Meter</code> named <code>"DiscoSdk"</code> and distributed traces on a matching <code>System.Diagnostics.ActivitySource</code> of the same name. Every instrument and activity is a no-op until a listener attaches — bots that don't opt in pay zero overhead. All entries are emitted from the BCL primitives; the SDK ships zero OpenTelemetry references, so consumers pick their own exporter pipeline.
 
 ## Table of contents
 
@@ -80,7 +80,7 @@ Tag naming follows two rules:
 
 ---
 
-## 5. Phase 1 instruments
+## 5. Instruments
 
 ### 5.1 Gateway
 
@@ -88,6 +88,8 @@ Tag naming follows two rules:
 |---|---|---|---|
 | `discosdk.gateway.events_received` | `Counter<long>` | `discord.shard.id`, `discord.event.type` | One increment per inbound dispatch event the SDK observes. Per-shard / per-event-type spike detection. |
 | `discosdk.gateway.heartbeat.latency` | `Histogram<double>` (ms) | `discord.shard.id` | Round-trip from heartbeat send to `HEARTBEAT_ACK` receipt. Equivalent to the "ping" Discord clients display — sustained high values mean gateway degradation. |
+| `discosdk.gateway.lifecycle` | `Counter<long>` | `discord.shard.id`, `discord.gateway.phase` | Every lifecycle transition the SDK observes (`connect` / `identify` / `resume` / `ready` / `disconnect` / `invalidate`). Use to chart shard health, ready cadence, invalidate spikes. |
+| `discosdk.gateway.reconnects` | `Counter<long>` | `discord.shard.id` | One increment per reconnect attempt (fresh identify or resume). Spike = unstable upstream link. |
 
 ### 5.2 REST
 
@@ -97,7 +99,29 @@ Tag naming follows two rules:
 | `discosdk.rest.latency` | `Histogram<double>` (ms) | `discord.route`, `http.method` | End-to-end HTTP round-trip per attempt. Drive p95 / p99 alerts and detect a slow upstream route. |
 | `discosdk.rest.rate_limited` | `Counter<long>` | `discord.route`, `discord.scope` | One increment per 429 response. The `discord.scope` tag (`user` / `shared` / `global`) tells you whether the limit is yours, shared with other routes, or bot-wide. |
 
-> **Note on `discord.route`**: the tag carries the Discord *bucket* key, not a per-request URL. Discord buckets are a stable, low-cardinality identifier for a route family (e.g. all message-create endpoints in a channel share a bucket). This keeps dashboards usable without exploding cardinality. A higher-fidelity route-template tag is on the roadmap for Phase 3.
+### 5.3 Cache
+
+| Instrument | Type | Tags | What it measures |
+|---|---|---|---|
+| `discosdk.cache.lookups` | `Counter<long>` | `discosdk.cache.entity`, `discosdk.cache.result` | One increment per cache lookup. `discosdk.cache.entity` is `member` / `sticker` / `presence`; `discosdk.cache.result` is `hit` / `miss` / `rest` (the last means the SDK satisfied a miss via REST fallback). |
+| `discosdk.cache.evictions` | `Counter<long>` | `discosdk.cache.entity` | One increment per entry the SDK actively evicts because a policy decision flipped (e.g. a member who no longer satisfies the configured policy after an update). |
+
+### 5.4 Event handlers
+
+| Instrument | Type | Tags | What it measures |
+|---|---|---|---|
+| `discosdk.handler.invocations` | `Counter<long>` | `discosdk.handler.type`, `discord.event.type`, `discosdk.handler.outcome`, `exception.type` | One increment per handler invocation. `discosdk.handler.outcome` is `ok` or `error`; `exception.type` is populated only on error rows. Use to chart per-handler error rates. |
+| `discosdk.handler.latency` | `Histogram<double>` (ms) | `discosdk.handler.type`, `discord.event.type` | Handler execution time. Detect slow handlers that back up the dispatcher. |
+
+### 5.5 Traces (`ActivitySource "DiscoSdk"`)
+
+| Activity | Kind | Tags | Spans |
+|---|---|---|---|
+| `discosdk.gateway.dispatch` | `Consumer` | `discord.event.type` | Wraps the dispatcher's handling of a single inbound gateway event. Wrap your own handler logic with a child activity to attach business context. |
+| `discosdk.rest.request` | `Client` | `discord.route` | Wraps the bucketed HTTP request (including 429 retries) end-to-end. |
+| `discosdk.handler.invoke` | `Internal` | `discosdk.handler.type`, `discord.event.type`; status `Error` on throw | One per registered handler invocation. Status flips to `Error` when the handler throws. |
+
+> **Note on `discord.route`**: the tag carries the Discord *bucket* key, not a per-request URL. Discord buckets are a stable, low-cardinality identifier for a route family (e.g. all message-create endpoints in a channel share a bucket). This keeps dashboards usable without exploding cardinality.
 
 ---
 
