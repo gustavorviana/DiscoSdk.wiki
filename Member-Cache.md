@@ -32,8 +32,8 @@ foreach (var m in members.GetCached())
 
 int count = members.GetCachedCount();
 
-// Cross-guild manager — same engine, exposes ValueTask APIs for guildId-only callers:
-var byId = await client.Members.GetAsync(guildId, userId);
+// Cross-guild manager — same engine, IRestAction shape, takes (guildId, userId):
+var byId = await client.Members.Get(guildId, userId).ExecuteAsync();
 var scope = client.Members.OfGuild(guildId); // same IGuildMembers as guild.Members
 ```
 
@@ -133,7 +133,7 @@ client = DiscordClientBuilder.Create(token)
 
 Two entry points:
 
-- `IDiscordClient.Members` (`IMemberManager`) — cross-guild engine. Use when only the IDs are available; exposes a `ValueTask`-based `GetAsync(guildId, userId, mode)` and `OfGuild(guildId)` to get a per-guild surface.
+- `IDiscordClient.Members` (`IMemberManager`) — cross-guild engine. `Get(guildId, userId, mode)` returning `IRestAction<IMember?>`, plus `OfGuild(guildId)` for the per-guild surface. Use when only the IDs are available.
 - `IGuild.Members` (`IGuildMembers`) — per-guild surface pre-bound to the wrapper. Every public method returns an `IRestAction<T>` or a deferred builder, matching the rest of `IGuild`.
 
 ### `IGuildMembers` surface
@@ -202,4 +202,4 @@ bit is enabled.
 | Knob | Default | Override |
 |---|---|---|
 | Policy | `MemberCachePolicy.All` | `WithMemberCachePolicy(preset)` / `WithMemberCachePolicy(IMemberCachePolicy)` / `WithMemberCachePolicy(MemberCachePolicyBuilder)` / `WithMemberCachePolicy(PolicyMode, Action<MemberCachePolicyBuilder>)` |
-| Fetch mode | `MemberFetchMode.CacheThenRest` | Pass explicit `mode` to `IGuildMembers.Get` / `IMemberManager.GetAsync` |
+| Fetch mode | `MemberFetchMode.CacheThenRest` | Pass explicit `mode` to `IGuildMembers.Get` / `IMemberManager.Get` |

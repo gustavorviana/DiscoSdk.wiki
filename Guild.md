@@ -53,7 +53,7 @@ You will **not** use `IGuild` directly when:
 - For a few surfaces, specific intents — see the relevant subsection below or the [Gateway Intents](Gateway-Intents) page:
   - Listing / streaming members (`Members.List`, `Members.Request` full): `GuildMembers` (privileged).
   - Auto-moderation events: `AutoModerationConfiguration` / `AutoModerationExecution`.
-- For destructive operations: the matching Discord permission on the bot's member object in the guild (e.g. `KickMembers` for `KickMember`, `ManageRoles` for `CreateRole`). Failures surface as [`InsufficientPermissionException`](Permissions).
+- For destructive operations: the matching Discord permission on the bot's member object in the guild (e.g. `KickMembers` for `Members.Kick`, `ManageRoles` for `CreateRole`). Failures surface as [`InsufficientPermissionException`](Permissions).
 
 ---
 
@@ -89,7 +89,7 @@ Every `*Async` call returns a fresh domain object built from Discord's response 
 
 Property getters (`Id`, `Name`, `Roles`, `Emojis`, `Description`, `MaxMembers`, …) return whatever the SDK had at the moment the cached `IGuild` was last refreshed by a gateway event. They never trigger an HTTP call.
 
-Every method returning `IRestAction*` or a builder action (`Edit`, `CreateChannel`, `BanMember`, `Members.List`, `GetAuditLogs`, …) constructs an action object — see [Stateful Fluent Builders](Stateful-Fluent-Builders). No request is issued until you call `ExecuteAsync` / `GetAsync` / `StreamAsync` on it.
+Every method returning `IRestAction*` or a builder action (`Edit`, `CreateChannel`, `Bans.Ban`, `Members.List`, `GetAuditLogs`, …) constructs an action object — see [Stateful Fluent Builders](Stateful-Fluent-Builders). No request is issued until you call `ExecuteAsync` / `GetAsync` / `StreamAsync` on it.
 
 ### 4.2 Identity vs lifecycle
 
@@ -140,32 +140,32 @@ Every setter is optional. Unset setters omit the field from the PATCH body — D
 ### 5.3 Manage members (kick, ban, timeout, modify, search)
 
 ```csharp
-await guild.KickMember(userId)
+await guild.Members.Kick(userId)
     .WithReason("Repeated harassment after final warning")
     .ExecuteAsync();
 
-await guild.BanMember(userId, deleteMessageDays: 7)
+await guild.Bans.Ban(userId, deleteMessageDays: 7)
     .WithReason("Raid coordination — autoban list")
     .ExecuteAsync();
 
-await guild.UnbanMember(userId)
+await guild.Bans.Unban(userId)
     .WithReason("Appeal accepted by mod team")
     .ExecuteAsync();
 
-await guild.BulkBan(new[] { user1, user2, user3 }, deleteMessageSeconds: 60 * 60 * 24)
+await guild.Bans.BulkBan(new[] { user1, user2, user3 }, deleteMessageSeconds: 60 * 60 * 24)
     .WithReason("Spam ring identified by anti-raid bot")
     .ExecuteAsync();
 
 // Timeout (member.communication_disabled_until) — use the builder, not a sentinel timestamp.
-await guild.ModifyMember(userId)
+await guild.Members.Modify(userId)
     .Timeout(DateTimeOffset.UtcNow + TimeSpan.FromMinutes(30))
     .WithReason("Cooldown after heated argument in #general")
     .ExecuteAsync();
 
-await guild.ModifyMember(userId).ClearTimeout().ExecuteAsync();
+await guild.Members.Modify(userId).ClearTimeout().ExecuteAsync();
 
 // Move someone to a voice channel without joining/leaving the call.
-await guild.ModifyMember(userId).MoveToVoiceChannel(voiceChannelId).ExecuteAsync();
+await guild.Members.Modify(userId).MoveToVoiceChannel(voiceChannelId).ExecuteAsync();
 ```
 
 Every moderation builder accepts `WithReason(string)` — see the [Audit log reason](Stateful-Fluent-Builders#audit-log-reason-withreason) section for the full type contract and validation rules.
@@ -231,8 +231,8 @@ var role = await guild.CreateRole()
     .SetPermissions(DiscordPermission.KickMembers | DiscordPermission.BanMembers)
     .ExecuteAsync();
 
-await guild.AddMemberRole(userId, role.Id).ExecuteAsync();
-await guild.RemoveMemberRole(userId, role.Id).ExecuteAsync();
+await guild.Members.AddRole(userId, role.Id).ExecuteAsync();
+await guild.Members.RemoveRole(userId, role.Id).ExecuteAsync();
 ```
 
 ### 5.9 Upload emojis and stickers
@@ -244,7 +244,7 @@ await guild.CreateEmoji("party", DiscordImageBuffer.LoadFile("party.png"))
     .ExecuteAsync();
 
 // Sticker — PNG / APNG / Lottie / GIF, 512 KiB cap.
-await guild.CreateSticker("fancy", "fancy mood",
+await guild.Stickers.Create("fancy", "fancy mood",
         new MessageFile("fancy.png", description: null, buffer: bytes, contentType: "image/png"))
     .SetDescription("Fancy reaction sticker")
     .ExecuteAsync();
@@ -350,14 +350,14 @@ The full surface is on [`IGuild`](../Src/DiscoSdk/Models/IGuild.cs). Grouped by 
 |---|---|
 | Lifecycle | `Edit`, `Delete`, `Leave` |
 | Members (read — `IGuild.Members`) | `Members.Get`, `Members.List`, `Members.Search`, `Members.GetCached`, `Members.GetCachedCount` |
-| Members (write — on `IGuild` directly) | `AddMember`, `ModifyMember`, `ModifyCurrentMember`, `AddMemberRole`, `RemoveMemberRole`, `KickMember` |
+| Members (write — `IGuild.Members`) | `Members.Add`, `Members.Modify`, `Members.ModifyCurrent`, `Members.AddRole`, `Members.RemoveRole`, `Members.Kick` |
 | Members (gateway — `IGuild.Members`) | `Members.Request` |
-| Bans | `BanMember`, `UnbanMember`, `GetBan`, `GetBans`, `BulkBan` |
+| Bans (`IGuild.Bans`) | `Bans.Get`, `Bans.List`, `Bans.Ban`, `Bans.Unban`, `Bans.BulkBan` |
 | Channels | `CreateChannel`, `GetChannel`, `GetChannels`, `GetTextChannels`, `GetVoiceChannels`, `GetAfkChannel`, `GetSystemChannel`, `GetRulesChannel`, `GetPublicUpdatesChannel`, `ModifyChannelPositions` |
 | Roles | `CreateRole`, `GetRoles`, `GetRole(roleId)`, `ModifyRolePositions()` |
 | Threads | `ListActiveThreads()` |
 | Emojis | `CreateEmoji` (REST list / get currently exposed via `Emojis` snapshot only) |
-| Stickers | `GetStickers`, `GetSticker`, `CreateSticker` |
+| Stickers (`IGuild.Stickers`) | `Stickers.Get`, `Stickers.GetAll`, `Stickers.GetCached`, `Stickers.GetCachedCount`, `Stickers.Create` |
 | Auto-moderation | `GetAutoModerationRules`, `GetAutoModerationRule`, `CreateAutoModerationRule` |
 | Scheduled events | `GetScheduledEvents`, `GetScheduledEvent`, `CreateScheduledEvent` |
 | Audit logs | `GetAuditLogs` |
