@@ -14,7 +14,7 @@ a pluggable backend.
 ```csharp
 var client = DiscordClientBuilder.Create("token")
     .WithIntents(DiscordIntent.Guilds | DiscordIntent.GuildMembers)
-    .WithMemberCachePolicy(MemberCachePolicy.Voice)
+    .WithMemberCachePolicy(MemberCachePolicy.Online)
     .Build();
 
 // Read from the cache + REST fallback:
@@ -45,10 +45,9 @@ Cover the most common scenarios. Pass directly to `.WithMemberCachePolicy(...)`.
 | `MemberCachePolicy.None` | Nothing. Every lookup goes through REST. |
 | `MemberCachePolicy.All` | Every member observed by the gateway. |
 | `MemberCachePolicy.Owner` | The guild owner. |
-| `MemberCachePolicy.Voice` | Members currently in a voice channel. |
 | `MemberCachePolicy.Online` | Members whose presence is not offline. |
 
-Voice and Online require the corresponding intents (see [Intents](#intents)).
+The Online preset requires the `DiscordIntent.GuildPresences` intent and a populated presence cache (see [Intents](#intents)).
 
 ## Custom policies — `MemberCachePolicyBuilder`
 
@@ -66,25 +65,25 @@ client = DiscordClientBuilder.Create(token)
     .Build();
 ```
 
-`PolicyMode.Any` for "voice OR owner":
+`PolicyMode.Any` for "online OR owner":
 
 ```csharp
 var policy = new MemberCachePolicyBuilder(PolicyMode.Any)
-    .IncludeVoice()
+    .IncludeOnline()
     .IncludeOwner()
     .Build();
 ```
 
-Available `Include*` methods: `IncludeOwner`, `IncludeVoice`, `IncludeOnline`, `IncludeBoosters`, `IncludePending`, `IncludeRoles(params Snowflake[])`, `IncludeWhere(Func<IMember, bool>)`.
+Available `Include*` methods: `IncludeOwner`, `IncludeOnline`, `IncludeBoosters`, `IncludePending`, `IncludeRoles(params Snowflake[])`, `IncludeWhere(Func<IMember, bool>)`.
 
 ### Nested groups
 
 Two ways to nest. Inline action subgroups via `IncludeAny` / `IncludeAll`:
 
 ```csharp
-// "Voice OR Owner OR (Mod role AND Booster)":
+// "Online OR Owner OR (Mod role AND Booster)":
 var policy = new MemberCachePolicyBuilder(PolicyMode.Any)
-    .IncludeVoice()
+    .IncludeOnline()
     .IncludeOwner()
     .IncludeAll(g => g
         .IncludeRoles(modRoleId)
@@ -120,7 +119,7 @@ Compose the policy inline without instantiating the builder manually:
 ```csharp
 client = DiscordClientBuilder.Create(token)
     .WithMemberCachePolicy(PolicyMode.Any, p => p
-        .IncludeVoice()
+        .IncludeOnline()
         .IncludeOwner())
     .Build();
 ```
@@ -156,11 +155,14 @@ The member cache is fed by gateway events. Without the right intents Discord nev
 | Feature | Required intent |
 |---|---|
 | `GUILD_MEMBER_ADD/UPDATE/REMOVE` events | `DiscordIntent.GuildMembers` (privileged) |
-| `MemberCachePolicy.Voice` (`VoicePolicy`) | `DiscordIntent.GuildVoiceStates` |
-| `MemberCachePolicy.Online` (`OnlinePolicy`) | `DiscordIntent.GuildPresences` (privileged) |
+| `MemberCachePolicy.Online` (`OnlinePolicy`) | `DiscordIntent.GuildPresences` (privileged) + `PresenceCacheFlag.ClientStatus` enabled (see [Presence Cache](Presence-Cache)) |
 | `IGuild.GetMember(userId)` REST call | None |
 
 See [Gateway Intents](Gateway-Intents) for the full intent reference.
+For status / activity reads via `IMember.OnlineStatus` / `Activities` (which `OnlinePolicy`
+depends on under the hood) refer to [Presence Cache](Presence-Cache) — those properties only
+return real data when the presence cache is populated and the matching `PresenceCacheFlag`
+bit is enabled.
 
 ## Defaults summary
 

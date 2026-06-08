@@ -4,6 +4,10 @@
 
 > 💡 This page is only relevant for bots whose application is flagged as **EMBEDDED** in the [Discord Developer Portal](https://discord.com/developers/applications). Bots without an embedded activity (the vast majority — moderation, music, AI chat, levels) won't use any of this.
 
+> 🔎 Looking for "Playing X", custom statuses, Spotify, or other Rich Presence entries that
+> appear on a user's profile? Those are `IActivity` instances surfaced by the presence cache —
+> see [Presence Cache](Presence-Cache).
+
 ## Table of contents
 
 - [1. When to use](#1-when-to-use)

@@ -22,6 +22,7 @@ Welcome to the DiscoSdk wiki!
 
 - [Guild](Guild) — `IGuild` surface index: read snapshot, member management, channels, roles, emojis / stickers / soundboard sounds, audit logs, auto-moderation, scheduled events, templates, prune, incident actions.
 - [Member Cache](Member-Cache) — pluggable member cache: preset policies, custom policy builder, swappable storage backend (`ICacheProvider`), per-guild stores, intent requirements.
+- [Presence Cache](Presence-Cache) — configurable presence cache (`PresenceCacheFlag`), `IActivity` read surface with sub-type wrappers (`IActivityTimestamps`, `IActivityParty`, …), `ActivityFlag` reference, intent matrix.
 
 ## Channels
 
