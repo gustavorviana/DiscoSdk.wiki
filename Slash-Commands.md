@@ -310,7 +310,11 @@ protected Task SongAutocompleteAsync(IAutocompleteContext context)
 
 #### Dedicated, reusable autocomplete class
 
-Inherit `SlashCommandHandler` **and** implement `IAutocomplete`, then point one or more `[SlashOption]` declarations at it via `AutocompleteType`. Both are required: `SlashCommandHandler` wires DI/context, `IAutocomplete` carries the suggestion method.
+Two valid shapes — pick whichever fits the class. Both work in parallel; the SDK detects the shape per type.
+
+##### Shape 1 — `IAutocomplete` only (recommended for reusable suggesters)
+
+Plain class implementing `IAutocomplete`. **No need to inherit anything** and **no need to register in DI**. The SDK builds it on demand via `ActivatorUtilities`, so constructor injection works against the host's service container — any DI-resolvable dependency gets injected.
 
 ```csharp
 using DiscoSdk.Commands;
@@ -318,7 +322,7 @@ using DiscoSdk.Contexts.Interactions;
 using DiscoSdk.Models.Commands;
 using DiscoSdk.Models.Enums;
 
-public class OnlineStatusAutocomplete : SlashCommandHandler, IAutocomplete
+public class OnlineStatusAutocomplete : IAutocomplete
 {
     public Task ExecuteAsync(IAutocompleteContext context)
     {
@@ -332,16 +336,58 @@ public class OnlineStatusAutocomplete : SlashCommandHandler, IAutocomplete
 }
 ```
 
-Reuse it across any number of options:
+Constructor injection:
+
+```csharp
+public class TagAutocomplete(ITagRepository tags) : IAutocomplete
+{
+    public Task ExecuteAsync(IAutocompleteContext context)
+    {
+        var partial = context.FocusedOption.Value?.ToString() ?? "";
+        var hits = tags.Search(partial).Take(25)
+            .Select(t => new SlashCommandOptionChoice { Name = t.Name, Value = t.Id.ToString() });
+        return context.ReplyWithChoices(hits).ExecuteAsync();
+    }
+}
+```
+
+`ITagRepository` only needs to be registered in `IServiceCollection`; the autocomplete itself does not.
+
+##### Shape 2 — `SlashCommandHandler` + `IAutocomplete` (legacy / shared with command class)
+
+Useful when the autocomplete lives next to slash command methods on the same class, or when it needs the `SlashCommandHandler.Init` hook. The slash command scanner already registers the type as scoped in DI.
+
+```csharp
+public class StatusCommands : SlashCommandHandler, IAutocomplete
+{
+    [SlashCommand("status", "set status")]
+    [SlashOption(SlashCommandOptionType.String, "value", "status value", required: true,
+        AutoCompleteType = typeof(StatusCommands))]
+    protected Task OnExecuteAsync(ICommandContext context) => Task.CompletedTask;
+
+    public Task ExecuteAsync(IAutocompleteContext context) { /* ... */ }
+}
+```
+
+##### Wiring
+
+Both shapes point at the class via `AutoCompleteType`. The SDK picks the resolution path automatically.
 
 ```csharp
 [SlashCommand("presence", "Set presence.")]
 [SlashOption(SlashCommandOptionType.String, "primary", "Primary status.", required: true,
-    AutocompleteType = typeof(OnlineStatusAutocomplete))]
+    AutoCompleteType = typeof(OnlineStatusAutocomplete))]
 [SlashOption(SlashCommandOptionType.String, "fallback", "Fallback status.", required: false,
-    AutocompleteType = typeof(OnlineStatusAutocomplete))]
+    AutoCompleteType = typeof(OnlineStatusAutocomplete))]
 protected Task OnExecuteAsync(ICommandContext context) => Task.CompletedTask;
 ```
+
+##### Resolution rules
+
+1. The SDK first tries `IServiceProvider.GetService(autoCompleteType)`. If the host registered the class explicitly, that instance is used.
+2. Otherwise the SDK calls `ActivatorUtilities.CreateInstance(IServiceProvider, autoCompleteType)`. Constructor parameters are resolved from DI; missing dependencies fail loudly with the standard `ActivatorUtilities` error.
+3. When the resolved instance is a `SlashCommandHandler` subclass, `SlashCommandHandler.Init(service)` runs before `ExecuteAsync`. Pure-`IAutocomplete` classes skip it (there's no such hook).
+4. Validation rejects types that are neither `SlashCommandHandler`-derived nor `IAutocomplete`-implementing with `InvalidOperationException` at startup scan time, not at first invocation.
 
 ### 5.7 Translate names and descriptions
 
