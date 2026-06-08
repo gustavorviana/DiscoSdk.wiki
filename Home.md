@@ -8,6 +8,7 @@ Welcome to the DiscoSdk wiki!
 
 - [Gateway Intents](Gateway-Intents) — how to declare intents, which features need which intent, and where the SDK enforces them locally.
 - [Gateway Resilience](Gateway-Resilience) — how the shard keeps a connection alive: heartbeat, missed-ack recovery, reconnect catch path, `StartAsync` guard.
+- [Event Dispatch](Event-Dispatch) — per-shard serial dispatch (JDA-style): ordering guarantees, backpressure, slow-handler isolation.
 - [Permissions](Permissions) — how the SDK translates Discord 403 responses into `InsufficientPermissionException` and how to opt into preflight checks.
 - [API Errors](Api-Errors) — typed Discord REST exception hierarchy (`DiscordApiException` + 4 subclasses) and when to catch each.
 - [Observability](Observability) — Phase 1 metrics surface (`DiscoSdkDiagnostics` + 5 instruments for gateway / REST); OpenTelemetry quickstart and tag reference.
