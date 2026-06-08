@@ -348,29 +348,29 @@ The full surface is on [`IGuild`](../Src/DiscoSdk/Models/IGuild.cs). Grouped by 
 
 | Group | Methods |
 |---|---|
+| Group | Surface |
+|---|---|
 | Lifecycle | `Edit`, `Delete`, `Leave` |
-| Members (read — `IGuild.Members`) | `Members.Get`, `Members.List`, `Members.Search`, `Members.GetCached`, `Members.GetCachedCount` |
-| Members (write — `IGuild.Members`) | `Members.Add`, `Members.Modify`, `Members.ModifyCurrent`, `Members.AddRole`, `Members.RemoveRole`, `Members.Kick` |
-| Members (gateway — `IGuild.Members`) | `Members.Request` |
-| Bans (`IGuild.Bans`) | `Bans.Get`, `Bans.List`, `Bans.Ban`, `Bans.Unban`, `Bans.BulkBan` |
-| Channels | `CreateChannel`, `GetChannel`, `GetChannels`, `GetTextChannels`, `GetVoiceChannels`, `GetAfkChannel`, `GetSystemChannel`, `GetRulesChannel`, `GetPublicUpdatesChannel`, `ModifyChannelPositions` |
-| Roles | `CreateRole`, `GetRoles`, `GetRole(roleId)`, `ModifyRolePositions()` |
-| Threads | `ListActiveThreads()` |
-| Emojis | `CreateEmoji` (REST list / get currently exposed via `Emojis` snapshot only) |
-| Stickers (`IGuild.Stickers`) | `Stickers.Get`, `Stickers.GetAll`, `Stickers.GetCached`, `Stickers.GetCachedCount`, `Stickers.Create` |
-| Auto-moderation | `GetAutoModerationRules`, `GetAutoModerationRule`, `CreateAutoModerationRule` |
-| Scheduled events | `GetScheduledEvents`, `GetScheduledEvent`, `CreateScheduledEvent` |
+| **Members** ([wiki](Member-Cache)) | `guild.Members.*` — read / write / gateway (`Get`, `List`, `Search`, `GetCached`, `GetCachedCount`, `Add`, `Modify`, `ModifyCurrent`, `AddRole`, `RemoveRole`, `Kick`, `Request`) |
+| **Bans** | `guild.Bans.*` — `Get`, `List`, `Ban`, `Unban`, `BulkBan` |
+| **Channels** ([wiki](Guild-Channels)) | `guild.Channels.*` — sub-channel ids (`AfkId`, `SystemId`, …), `Create`, `Get`, `GetAll`, `GetText`, `GetVoice`, `GetAfk`, `GetSystem`, `GetRules`, `GetPublicUpdates`, `ModifyPositions`, `ListActiveThreads` |
+| **Roles** ([wiki](Guild-Roles)) | `guild.Roles.*` — `Create`, `Get`, `GetAll`, `ModifyPositions`, `GetCached`, `GetCachedCount` |
+| **Emojis** ([wiki](Guild-Emojis)) | `guild.Emojis.*` — `Create`, `GetCached`, `GetCachedCount` |
+| **Stickers** ([wiki](Sticker-Cache)) | `guild.Stickers.*` — `Get`, `GetAll`, `GetCached`, `GetCachedCount`, `Create` |
+| **Auto-moderation** ([wiki](Guild-Auto-Moderation)) | `guild.AutoModeration.*` — `Get`, `GetAll`, `Create` |
+| **Scheduled events** ([wiki](Guild-Scheduled-Events)) | `guild.ScheduledEvents.*` — `Get`, `GetAll`, `Create` |
+| **Widget** ([wiki](Guild-Widget)) | `guild.Widget.*` — `IsEnabled`, `ChannelId`, `Get`, `Edit`, `GetImage` |
+| **Welcome screen** ([wiki](Guild-Welcome-Screen)) | `guild.WelcomeScreen.*` — `Get`, `Edit` |
+| **Onboarding** ([wiki](Guild-Onboarding)) | `guild.Onboarding.*` — `Get`, `Edit` |
+| **Templates** ([wiki](Guild-Templates)) | `guild.Templates.*` — `GetAll`, `Create` |
+| **Prune** ([wiki](Guild-Prune)) | `guild.Prune.*` — `Count`, `Begin` |
+| **Commands** | `guild.Commands.*` — per-guild application-command operations |
 | Audit logs | `GetAuditLogs` |
-| Templates | `GetTemplates`, `CreateTemplate` |
 | Invites / integrations / webhooks | `GetInvites`, `GetIntegrations`, `GetWebhooks` |
-| Widget / welcome screen / vanity / preview | `GetWidget`, `EditWidget`, `GetWidgetImage`, `GetWelcomeScreen`, `EditWelcomeScreen`, `GetVanityUrl`, `GetPreview` |
-| Onboarding | `GetOnboarding`, `EditOnboarding()` |
-| Prune | `GetPruneCount`, `BeginPrune` |
+| Voice / preview / vanity | `GetVoiceRegions`, `GetPreview`, `GetVanityUrl` |
 | MFA / incidents | `ModifyMfaLevel`, `ModifyIncidentActions` |
-| Voice regions | `GetVoiceRegions` |
-| Commands | `Commands` (per-guild application commands) |
 
-Read snapshot: every property on `IGuild` is a getter — see the [interface source](../Src/DiscoSdk/Models/IGuild.cs) for the full list.
+Read snapshot: every direct property on `IGuild` is a non-async getter. See the [interface source](../Src/DiscoSdk/Models/IGuild.cs) for the full list.
 
 ### 6.1 Roles — single fetch + bulk reorder
 

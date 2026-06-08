@@ -20,10 +20,20 @@ Welcome to the DiscoSdk wiki!
 
 ## Guilds
 
-- [Guild](Guild) — `IGuild` surface index: read snapshot, member management, channels, roles, emojis / stickers / soundboard sounds, audit logs, auto-moderation, scheduled events, templates, prune, incident actions.
-- [Member Cache](Member-Cache) — pluggable member cache: preset policies, custom policy builder, swappable storage backend (`ICacheProvider`), per-guild stores, intent requirements.
-- [Presence Cache](Presence-Cache) — configurable presence cache (`PresenceCacheFlag`), `IActivity` read surface with sub-type wrappers (`IActivityTimestamps`, `IActivityParty`, …), `ActivityFlag` reference, intent matrix.
-- [Sticker Cache](Sticker-Cache) — opt-in sticker cache (`StickerCacheFlag`), `IStickerManager` / `IGuildStickers` routed surface, `StickerFetchMode` cache + REST traversal, intent matrix.
+- [Guild](Guild) — `IGuild` landing page: read snapshot, lifecycle ops, and the per-resource facade index.
+- [Guild Channels](Guild-Channels) — `guild.Channels.*` surface: cached reads, create / modify-positions, sub-channel ids (AFK / system / rules / public-updates), `ListActiveThreads`.
+- [Guild Roles](Guild-Roles) — `guild.Roles.*` surface: REST + cached snapshot.
+- [Guild Emojis](Guild-Emojis) — `guild.Emojis.*` surface: create + cached snapshot.
+- [Guild Auto-Moderation](Guild-Auto-Moderation) — `guild.AutoModeration.*` surface: list / get / create rules.
+- [Guild Scheduled Events](Guild-Scheduled-Events) — `guild.ScheduledEvents.*` surface: Stage/Voice/External events.
+- [Guild Widget](Guild-Widget) — `guild.Widget.*` surface: cached on/off + REST read/edit/image.
+- [Guild Welcome Screen](Guild-Welcome-Screen) — `guild.WelcomeScreen.*` surface.
+- [Guild Onboarding](Guild-Onboarding) — `guild.Onboarding.*` surface (read-then-modify or PUT-replace).
+- [Guild Templates](Guild-Templates) — `guild.Templates.*` surface.
+- [Guild Prune](Guild-Prune) — `guild.Prune.*` surface (count + begin).
+- [Member Cache](Member-Cache) — `guild.Members.*` + `IDiscordClient.Members`: cache policies, fetch modes, intent requirements.
+- [Sticker Cache](Sticker-Cache) — `guild.Stickers.*` + `IDiscordClient.Stickers`: opt-in cache flag, fetch modes.
+- [Presence Cache](Presence-Cache) — configurable presence cache, `IActivity` surface, intent matrix.
 
 ## Channels
 
